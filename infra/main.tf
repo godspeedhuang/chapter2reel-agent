@@ -1,6 +1,6 @@
 locals {
-  name      = "novel-agent"
-  repo_id   = "novel-agent"
+  name      = "chapter2reel"
+  repo_id   = "chapter2reel"
   image     = "${var.region}-docker.pkg.dev/${var.project_id}/${local.repo_id}/agent:${var.image_tag}"
   data_path = "/mnt/data"
 }
@@ -54,7 +54,7 @@ resource "google_project_iam_member" "agent_vertex" {
 # GCS bucket: media + project state, mounted into Cloud Run at /mnt/data
 # ---------------------------------------------------------------------------
 resource "google_storage_bucket" "data" {
-  name                        = "${var.project_id}-novel-agent-data"
+  name                        = "${var.project_id}-chapter2reel-data"
   location                    = upper(var.region)
   storage_class               = "STANDARD"
   uniform_bucket_level_access = true

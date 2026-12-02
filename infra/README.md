@@ -56,10 +56,10 @@ it unlinked for weeks, or Google may delete the project's resources.
 | Resource | Notes |
 | --- | --- |
 | APIs: Vertex AI, Cloud Run, Artifact Registry, Cloud Build, Storage, IAM, Secret Manager, Billing Budgets, Cloud Billing, Cloud Functions, Eventarc, Pub/Sub, Cloud Quotas | enabling is free; left on at destroy |
-| Service account `novel-agent-run` | `aiplatform.user` on the project, `storage.objectUser` on the data bucket only |
-| GCS bucket `<project>-novel-agent-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
-| Artifact Registry `novel-agent` | keeps the 3 newest images |
-| Cloud Run `novel-agent` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private |
+| Service account `chapter2reel-run` | `aiplatform.user` on the project, `storage.objectUser` on the data bucket only |
+| GCS bucket `<project>-chapter2reel-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
+| Artifact Registry `chapter2reel` | keeps the 3 newest images |
+| Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private |
 | Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only |
 | Quota preferences | only the ones you list in `vertex_quota_caps` |
 
@@ -116,7 +116,7 @@ Then set `kill_switch_dry_run = false`, run `terraform apply` again, and
 ### 3. Build and push the image
 
 ```bash
-IMAGE=$(terraform output -raw image)       # ...-docker.pkg.dev/.../novel-agent/agent:v1
+IMAGE=$(terraform output -raw image)       # ...-docker.pkg.dev/.../chapter2reel/agent:v1
 ```
 
 **Option A, local Docker** (Apple Silicon must build for amd64):
@@ -150,7 +150,7 @@ Set `deploy_service = true` in `terraform.tfvars`, then:
 
 ```bash
 terraform plan -out tfplan && terraform apply tfplan
-gcloud run services proxy novel-agent --region us-central1 --port 3000
+gcloud run services proxy chapter2reel --region us-central1 --port 3000
 # browse http://localhost:3000
 ```
 
