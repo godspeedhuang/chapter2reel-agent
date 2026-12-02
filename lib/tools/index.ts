@@ -1,0 +1,394 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { composeVideo } from "../media/compose";
+import { pcmToWav } from "../media/encode";
+import { getProvider } from "../providers";
+import { PRICE, type MediaFile } from "../providers/types";
+import { loadProject, log, readProjectFile, resetProject, updateProject, writeProjectFile } from "../store";
+import type { Chapter, Character, GateId, ImageReview, Project, Shot } from "../types";
+import { computePlan } from "../workflow/plan";
+import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, sheetPrompt, shotPrompt, storyboardPrompt } from "./prompts";
+
+// Plain async functions. lib/agent/tools.ts wraps them as CopilotKit tools,
+// and scripts/smoke.ts calls them directly to test the pipeline without an LLM agent.
+
+const MAX_RETRIES = 2;
+
+function slug(s: string) {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "character";
+}
+
+function ext(mime: string) {
+  return mime.includes("jpeg") || mime.includes("jpg") ? "jpg" : "png";
+}
+
+async function asFile(rel: string): Promise<MediaFile> {
+  const data = await readProjectFile(rel);
+  return { mime: rel.endsWith(".jpg") ? "image/jpeg" : "image/png", data };
+}
+
+/** Generate an image, review it, retry with the reviewer's notes. Keeps the best attempt. */
+async function generateReviewed(opts: {
+  label: string;
+  build: (fixNotes: string[]) => string;
+  refs: MediaFile[];
+  aspect: "9:16" | "16:9";
+  rubric: string;
+}) {
+  const provider = getProvider();
+  let best: { file: MediaFile; review: ImageReview } | undefined;
+  let notes: string[] = [];
+  let attempts = 0;
+  for (let i = 0; i <= MAX_RETRIES; i++) {
+    attempts++;
+    const file = await provider.image({ prompt: opts.build(notes), refs: opts.refs, aspect: opts.aspect, label: `${opts.label}#${i}` });
+    const review = await provider.review({ image: file, refs: opts.refs, rubric: opts.rubric });
+    if (!best || review.score > best.review.score) best = { file, review };
+    if (review.passed) break;
+    notes = review.issues.slice(0, 3);
+  }
+  return { ...best!, attempts };
+}
+
+// ---------- tools ----------
+
+export async function getWorkflowPlan() {
+  return computePlan(await loadProject());
+}
+
+export async function loadChapter(input: { text?: string; title?: string }) {
+  let chapter: Chapter;
+  if (input.text && input.text.trim().length > 200) {
+    chapter = { title: input.title || "Untitled", author: "unknown", chapterTitle: input.title || "Chapter", text: input.text.trim() };
+  } else {
+    const raw = await fs.readFile(path.join(/*turbopackIgnore: true*/ process.cwd(), "samples", "forge-of-destiny-prologue.json"), "utf8");
+    chapter = JSON.parse(raw) as Chapter;
+  }
+  await resetProject();
+  const p = await updateProject((p) => {
+    p.chapter = chapter;
+    log(p, `Loaded "${chapter.chapterTitle}" from ${chapter.title} (${chapter.text.split(/\s+/).length} words).`);
+  });
+  return { loaded: `${p.chapter!.title} / ${p.chapter!.chapterTitle}`, words: chapter.text.split(/\s+/).length, next: computePlan(p).next_action };
+}
+
+const CharactersOut = z.object({
+  characters: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        role: z.string(),
+        appearance: z.string(),
+        personality: z.string(),
+        states: z.array(z.object({ id: z.string(), change: z.string() })),
+      }),
+    )
+    .min(1)
+    .max(5),
+});
+
+function mockCharacters(text: string) {
+  const counts = new Map<string, number>();
+  for (const m of text.matchAll(/\b([A-Z][a-z]+(?: [A-Z][a-z]+)?)\b/g)) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+  const stop = new Set(["The", "She", "He", "It", "They", "Her", "His", "But", "And", "Immortal", "Immortals", "Wall", "Sect", "Instead", "There", "This", "That", "What", "When", "Then", "Even", "Mother", "Father"]);
+  const names = [...counts.entries()].filter(([n]) => !stop.has(n)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n]) => n);
+  return {
+    characters: names.map((name, i) => ({
+      id: slug(name),
+      name,
+      role: i === 0 ? "protagonist" : "supporting",
+      appearance: `(mock) ${name}: slender build, dark hair, simple travelling clothes.`,
+      personality: "(mock) determined.",
+      states: [{ id: "default", change: "" }],
+    })),
+  };
+}
+
+export async function extractCharacters() {
+  const p0 = await loadProject();
+  if (!p0.chapter) throw new Error("No chapter loaded. Call load_chapter first.");
+  const out = await getProvider().json({
+    task: "extract_characters",
+    prompt: charactersPrompt(p0),
+    schema: CharactersOut,
+    mock: () => mockCharacters(p0.chapter!.text),
+  });
+  const p = await updateProject((p) => {
+    p.characters = out.characters.map((c) => ({
+      ...c,
+      id: slug(c.id || c.name),
+      states: c.states.some((s) => s.id === "default") ? c.states : [{ id: "default", change: "" }, ...c.states],
+    }));
+    p.gates.characters = { approved: false };
+    log(p, `Drafted ${p.characters.length} character cards.`);
+  });
+  return { characters: p.characters.map((c) => ({ id: c.id, name: c.name, role: c.role, states: c.states.map((s) => s.id) })), next: computePlan(p).next_action };
+}
+
+export async function updateCharacter(input: { id: string; appearance?: string; name?: string; personality?: string }) {
+  const p = await updateProject((p) => {
+    const c = p.characters.find((c) => c.id === input.id);
+    if (!c) throw new Error(`Unknown character "${input.id}". Known: ${p.characters.map((c) => c.id).join(", ")}`);
+    if (input.appearance) c.appearance = input.appearance;
+    if (input.name) c.name = input.name;
+    if (input.personality) c.personality = input.personality;
+    // Changing the look invalidates its sheets and every shot that uses them.
+    if (input.appearance) {
+      c.states.forEach((s) => Object.assign(s, { sheet: undefined, review: undefined, attempts: undefined }));
+      p.shots.filter((s) => s.characters.some((x) => x.split(":")[0] === c.id)).forEach((s) => (s.image = undefined));
+      p.video = undefined;
+    }
+    log(p, `Updated character ${c.name}.`);
+  });
+  return { ok: true, next: computePlan(p).next_action };
+}
+
+export async function recordGate(gate: GateId, approved: boolean, note?: string) {
+  const p = await updateProject((p) => {
+    p.gates[gate] = { approved, at: new Date().toISOString(), note };
+    log(p, `${approved ? "Approved" : "Changes requested on"} ${gate}${note ? `: ${note}` : ""}.`);
+  });
+  return { gate, approved, note, next: computePlan(p).next_action };
+}
+
+export async function generateCharacterSheets(input: { ids?: string[] }) {
+  const p0 = await loadProject();
+  if (!p0.gates.characters.approved) throw new Error("Characters are not approved yet. Ask the user first (request_approval with gate=characters).");
+  const todo = p0.characters.flatMap((c) =>
+    c.states.filter((s) => !s.sheet || input.ids?.includes(c.id) || input.ids?.includes(`${c.id}:${s.id}`)).map((s) => ({ c, s })),
+  );
+  // Default states first, so variants can use them as a reference.
+  todo.sort((a, b) => Number(a.s.id !== "default") - Number(b.s.id !== "default"));
+  const results: { key: string; score: number; passed: boolean; attempts: number }[] = [];
+  for (const { c, s } of todo) {
+    const p = await loadProject();
+    const base = p.characters.find((x) => x.id === c.id)!.states.find((x) => x.id === "default");
+    const refs = s.id !== "default" && base?.sheet ? [await asFile(base.sheet)] : [];
+    const r = await generateReviewed({
+      label: `${c.id}:${s.id}`,
+      build: (notes) => sheetPrompt(p, c, s, notes),
+      refs,
+      aspect: "16:9",
+      rubric: `${SHEET_RUBRIC}\nDescription: ${c.name}. ${c.appearance} ${s.change}`,
+    });
+    const rel = await writeProjectFile(`characters/${c.id}--${s.id}.${ext(r.file.mime)}`, r.file.data);
+    await updateProject((p) => {
+      const st = p.characters.find((x) => x.id === c.id)!.states.find((x) => x.id === s.id)!;
+      Object.assign(st, { sheet: rel, review: r.review, attempts: r.attempts });
+      log(p, `Drew ${c.name} (${s.id}) sheet: score ${r.review.score} after ${r.attempts} attempt(s).`);
+    });
+    results.push({ key: `${c.id}:${s.id}`, score: r.review.score, passed: r.review.passed, attempts: r.attempts });
+  }
+  return { results, next: computePlan(await loadProject()).next_action };
+}
+
+const ShotsOut = z.object({
+  shots: z
+    .array(
+      z.object({
+        id: z.string(),
+        scene: z.string(),
+        visual: z.string(),
+        camera: z.string(),
+        narration: z.string(),
+        dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })),
+        characters: z.array(z.string()),
+        sceneBreak: z.boolean(),
+        durationSec: z.number(),
+      }),
+    )
+    .min(3)
+    .max(14),
+});
+
+function mockShots(p: Project, n: number) {
+  const sentences = p.chapter!.text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 40);
+  const step = Math.max(1, Math.floor(sentences.length / n));
+  const lead = p.characters[0]?.id;
+  return {
+    shots: Array.from({ length: n }, (_, i) => ({
+      id: `S${String(i + 1).padStart(2, "0")}`,
+      scene: i < n / 2 ? "Carriage interior" : "Mountain sect gate",
+      visual: `(mock) ${sentences[i * step]?.slice(0, 140) ?? "A quiet moment."}`,
+      camera: i % 2 ? "medium shot, slow push in" : "wide shot, slow pan right",
+      narration: sentences[i * step]?.slice(0, 160) ?? "",
+      dialogue: [],
+      characters: lead ? [lead] : [],
+      sceneBreak: i === Math.ceil(n / 2),
+      durationSec: 6,
+    })),
+  };
+}
+
+export async function writeStoryboard(input: { targetShots?: number }) {
+  const p0 = await loadProject();
+  if (!p0.chapter || p0.characters.length === 0) throw new Error("Need a chapter and characters first.");
+  const n = Math.min(12, Math.max(4, input.targetShots ?? 8));
+  const out = await getProvider().json({ task: "write_storyboard", prompt: storyboardPrompt(p0, n), schema: ShotsOut, mock: () => mockShots(p0, n) });
+  const known = new Map(p0.characters.map((c) => [c.id, new Set(c.states.map((s) => s.id))]));
+  const valid = (ref: string) => {
+    const [id, st] = ref.split(":");
+    return known.has(id) && (!st || known.get(id)!.has(st));
+  };
+  const p = await updateProject((p) => {
+    p.shots = out.shots.map((s, i): Shot => ({
+      ...s,
+      id: `S${String(i + 1).padStart(2, "0")}`,
+      characters: s.characters.filter(valid),
+      dialogue: s.dialogue.filter((d) => known.has(d.speaker)),
+      sceneBreak: i === 0 ? true : s.sceneBreak,
+      durationSec: Math.min(10, Math.max(3, s.durationSec)),
+    }));
+    p.gates.storyboard = { approved: false };
+    p.gates.cost = { approved: false };
+    p.cost = undefined;
+    p.video = undefined;
+    log(p, `Wrote a ${p.shots.length}-shot storyboard.`);
+  });
+  return {
+    shots: p.shots.map((s) => ({ id: s.id, scene: s.scene, characters: s.characters, narration: s.narration, dialogue: s.dialogue.length })),
+    next: computePlan(p).next_action,
+  };
+}
+
+export async function updateShot(input: { id: string; visual?: string; camera?: string; narration?: string; dialogue?: { speaker: string; line: string }[] }) {
+  const p = await updateProject((p) => {
+    const s = p.shots.find((s) => s.id === input.id);
+    if (!s) throw new Error(`Unknown shot ${input.id}`);
+    if (input.visual !== undefined || input.camera !== undefined) s.image = undefined;
+    if (input.narration !== undefined || input.dialogue !== undefined) s.audio = undefined;
+    Object.assign(s, Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "id" && v !== undefined)));
+    p.video = undefined;
+    log(p, `Edited shot ${s.id}.`);
+  });
+  return { ok: true, next: computePlan(p).next_action };
+}
+
+export async function estimateCost() {
+  const p0 = await loadProject();
+  const provider = getProvider();
+  const images = p0.shots.filter((s) => !s.image).length;
+  const reviews = images; // one vision call per image, priced like text: negligible
+  const ttsCharacters = p0.shots.reduce((n, s) => n + s.narration.length + s.dialogue.reduce((m, d) => m + d.line.length, 0), 0);
+  const expectedImages = Math.ceil(images * 1.5); // allow for critic retries
+  const usd = provider.name === "mock" ? 0 : expectedImages * PRICE.imageUsd + (ttsCharacters / 1000) * PRICE.ttsUsdPer1kChars;
+  const p = await updateProject((p) => {
+    p.cost = {
+      images: expectedImages,
+      ttsCharacters,
+      usd,
+      notes:
+        provider.name === "mock"
+          ? "Mock mode: no API calls, $0."
+          : `${images} shots x ~1.5 attempts at ~$${PRICE.imageUsd}/image, ${reviews} reviews, ${ttsCharacters} TTS characters. List-price estimate.`,
+    };
+    p.gates.cost = { approved: false };
+    log(p, `Estimated cost: $${usd.toFixed(2)}.`);
+  });
+  return { cost: p.cost, next: computePlan(p).next_action };
+}
+
+export async function renderShots(input: { ids?: string[] }) {
+  const p0 = await loadProject();
+  if (!p0.gates.storyboard.approved || !p0.gates.cost.approved) throw new Error("Storyboard and cost must be approved first.");
+  const ids = p0.shots.filter((s) => !s.image || input.ids?.includes(s.id)).map((s) => s.id);
+  const results: { id: string; score: number; passed: boolean; attempts: number }[] = [];
+  // Sequential on purpose: each shot can use the previous panel as a continuity reference.
+  for (const id of ids) {
+    const p = await loadProject();
+    const idx = p.shots.findIndex((s) => s.id === id);
+    const shot = p.shots[idx];
+    const refNames: string[] = [];
+    const refs: MediaFile[] = [];
+    for (const ref of shot.characters.slice(0, 3)) {
+      const [cid, sid = "default"] = ref.split(":");
+      const c = p.characters.find((c) => c.id === cid);
+      const st = c?.states.find((s) => s.id === sid) ?? c?.states.find((s) => s.id === "default");
+      if (c && st?.sheet) {
+        refs.push(await asFile(st.sheet));
+        refNames.push(c.name + (sid !== "default" ? ` (${sid})` : ""));
+      }
+    }
+    const prev = idx > 0 && !shot.sceneBreak ? p.shots[idx - 1].image : undefined;
+    if (prev) refs.push(await asFile(prev));
+    const r = await generateReviewed({
+      label: shot.id,
+      build: (notes) => shotPrompt(p, shot, refNames, !!prev, notes),
+      refs,
+      aspect: "9:16",
+      rubric: `${SHOT_RUBRIC}\nCharacters in order of the reference images: ${refNames.join(", ") || "none"}.\nIntended panel: ${shot.visual} Camera: ${shot.camera}.`,
+    });
+    const rel = await writeProjectFile(`shots/${shot.id}-${Date.now()}.${ext(r.file.mime)}`, r.file.data);
+    await updateProject((p) => {
+      const s = p.shots.find((s) => s.id === id)!;
+      Object.assign(s, { image: rel, review: r.review, attempts: r.attempts });
+      p.video = undefined;
+      log(p, `Rendered ${id}: score ${r.review.score} after ${r.attempts} attempt(s).`);
+    });
+    results.push({ id, score: r.review.score, passed: r.review.passed, attempts: r.attempts });
+  }
+  return { results, next: computePlan(await loadProject()).next_action };
+}
+
+export async function regenerateShot(input: { id: string; note: string }) {
+  await updateProject((p) => {
+    const s = p.shots.find((s) => s.id === input.id);
+    if (!s) throw new Error(`Unknown shot ${input.id}`);
+    s.visual = `${s.visual} (Director's note: ${input.note})`;
+    s.image = undefined;
+    p.video = undefined;
+  });
+  return renderShots({ ids: [input.id] });
+}
+
+export async function synthesizeVoices(input: { ids?: string[] }) {
+  const provider = getProvider();
+  const p0 = await updateProject((p) => {
+    p.narratorVoice ??= provider.voices.narrator;
+    p.characters.forEach((c, i) => (c.voice ??= provider.voices.pool[i % provider.voices.pool.length]));
+  });
+  const voiceOf = new Map(p0.characters.map((c) => [c.id, c.voice!]));
+  const nameOf = new Map(p0.characters.map((c) => [c.id, c.name]));
+  const ids = p0.shots.filter((s) => !s.audio || input.ids?.includes(s.id)).map((s) => s.id);
+  const gap = 0.25;
+  for (const id of ids) {
+    const shot = (await loadProject()).shots.find((s) => s.id === id)!;
+    const lines = [
+      ...(shot.narration ? [{ voice: p0.narratorVoice!, text: shot.narration, label: shot.narration }] : []),
+      ...shot.dialogue.map((d) => ({ voice: voiceOf.get(d.speaker) ?? p0.narratorVoice!, text: d.line, label: `${nameOf.get(d.speaker) ?? d.speaker}: ${d.line}` })),
+    ];
+    const pcm: Buffer[] = [];
+    const cues: { start: number; end: number; text: string }[] = [];
+    let t = 0.3;
+    pcm.push(Buffer.alloc(Math.round(0.3 * 24000) * 2));
+    for (const l of lines) {
+      const { wav, durationSec } = await provider.speech({ text: l.text, voice: l.voice });
+      pcm.push(wav.subarray(44), Buffer.alloc(Math.round(gap * 24000) * 2));
+      cues.push({ start: t, end: t + durationSec, text: l.label });
+      t += durationSec + gap;
+    }
+    const wav = pcmToWav(Buffer.concat(pcm), 24000);
+    const rel = await writeProjectFile(`audio/${id}.wav`, wav);
+    await updateProject((p) => {
+      const s = p.shots.find((s) => s.id === id)!;
+      Object.assign(s, { audio: rel, audioDurationSec: t, cues });
+      p.video = undefined;
+    });
+  }
+  const p = await updateProject((p) => log(p, `Voiced ${ids.length} shot(s).`));
+  return { voiced: ids, voices: Object.fromEntries([["narrator", p.narratorVoice], ...p.characters.map((c) => [c.name, c.voice])]), next: computePlan(p).next_action };
+}
+
+export async function composeFinalVideo() {
+  const p0 = await loadProject();
+  const missing = p0.shots.filter((s) => !s.image || !s.audio).map((s) => s.id);
+  if (missing.length) throw new Error(`Shots missing image or audio: ${missing.join(", ")}`);
+  const result = await composeVideo(p0);
+  const p = await updateProject((p) => {
+    p.video = result.video;
+    log(p, `Composed the video (${result.durationSec.toFixed(1)} s${result.subtitles ? ", subtitles burned in" : ", subtitles as .srt"}).`);
+  });
+  return { video: p.video, durationSec: result.durationSec, subtitles: result.subtitles, next: computePlan(p).next_action };
+}
