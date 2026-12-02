@@ -1,0 +1,10 @@
+# Project 1 context and how Project 2 continues it
+
+Project 1 (due 2026-11-20, repo `godspeedhuang/royalroad-breakout`, local folder `../../Project 1`) is the predictive half of the same story; Project 2 is the generative half, for the same stakeholder.
+
+- **Stakeholder:** Royal Road's recommendation team: many new serials, few recommendation slots, and first-time authors get buried.
+- **Project 1 result:** using only what exists when chapter 3 is published (text of the first three chapters as `text-embedding-3-small` vectors, tags, first-book flag), a logistic regression picks future top-10%-by-followers serials within their release quarter. 2023 test year: AUC 0.887; at 50 slots per quarter it picks 34 hits vs 14 for the best business rule (68% vs 28%); first-time authors get 61% vs 27%. In Recall@slots terms (slots = number of hits): 0.482 vs 0.261. Base case about $39k a year in extra ad revenue. Taste drifts with the market (retrain yearly).
+- **Project 2 picks up from there:** once a promising chapter is found, the agent turns it into a 60–90 s vertical motion comic (a "reel") that Royal Road or the author can use to promote the serial, with a human approving characters, storyboard and cost. The Project 1 model is not wired into the MVP; a "pick the book" tool that uses its score is optional, after the core flow works.
+- **Shared data:** the demo chapter (*Forge of Destiny*, "Prologue-Smelting") comes from the Project 1 dataset, HF `OmniAICreator/RoyalRoad-1.61M`. Chapter text belongs to its authors and stays out of git.
+- **Links:** Project 1 repo https://github.com/godspeedhuang/royalroad-breakout , Atlas https://godspeedhuang.github.io/royalroad-breakout/ , HF dataset https://huggingface.co/datasets/syuanbo/royalroad-breakout . GitHub account `godspeedhuang`, HF account `syuanbo` (they differ).
+- Project 1's demo page (Project 1 `docs/demo/`) already has a "Project Two: Agentic solution" placeholder; link it to this repo only after Project 1 grading is over. Until then, do not change the Project 1 repo from here.
