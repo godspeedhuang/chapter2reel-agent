@@ -1,0 +1,105 @@
+import { GoogleGenAI, Modality } from "@google/genai";
+import { z } from "zod";
+import { pcmToWav, wavDuration } from "../media/encode";
+import type { MediaFile, MediaProvider } from "./types";
+
+// Vertex AI through ADC (gcloud auth application-default login); the org disallows API keys.
+// Images and TTS run in MEDIA_LOCATION (us-central1); text (json + critic) in GOOGLE_CLOUD_LOCATION
+// (global: Gemini text models are global-only).
+// Model names are env-configurable because Google renames preview models often.
+
+export const TEXT_MODEL = () => process.env.TEXT_MODEL || "gemini-3.5-flash";
+const IMAGE_MODEL = () => process.env.IMAGE_MODEL || "gemini-2.5-flash-image";
+const TTS_MODEL = () => process.env.TTS_MODEL || "gemini-2.5-flash-preview-tts";
+
+function inline(f: MediaFile) {
+  return { inlineData: { mimeType: f.mime, data: f.data.toString("base64") } };
+}
+
+function stripFences(s: string) {
+  return s.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+}
+
+const ReviewSchema = z.object({
+  score: z.number().min(0).max(100),
+  issues: z.array(z.string()),
+});
+
+function vertex(location: string) {
+  return new GoogleGenAI({ vertexai: true, project: process.env.GOOGLE_CLOUD_PROJECT, location });
+}
+
+export function createGeminiProvider(): MediaProvider {
+  const ai = vertex(process.env.MEDIA_LOCATION || "us-central1");
+  const textAi = vertex(process.env.GOOGLE_CLOUD_LOCATION || "global");
+
+  async function json<T>(prompt: string, schema: z.ZodType<T>, images: MediaFile[] = []): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await textAi.models.generateContent({
+        model: TEXT_MODEL(),
+        contents: [{ role: "user", parts: [...images.map(inline), { text: prompt }] }],
+        config: {
+          responseMimeType: "application/json",
+          responseJsonSchema: z.toJSONSchema(schema),
+          temperature: 0.7,
+        },
+      });
+      try {
+        return schema.parse(JSON.parse(stripFences(res.text ?? "")));
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw new Error(`Model returned JSON that does not match the schema: ${String(lastError)}`);
+  }
+
+  return {
+    name: "vertex",
+    json: (req) => json(req.prompt, req.schema, req.images),
+
+    async image({ prompt, refs, aspect }) {
+      const res = await ai.models.generateContent({
+        model: IMAGE_MODEL(),
+        contents: [{ role: "user", parts: [...refs.map(inline), { text: prompt }] }],
+        config: { responseModalities: [Modality.IMAGE], imageConfig: { aspectRatio: aspect } },
+      });
+      const part = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+      if (!part?.inlineData?.data) {
+        const why = res.candidates?.[0]?.finishReason ?? res.promptFeedback?.blockReason ?? "no image returned";
+        throw new Error(`Image generation failed: ${why}`);
+      }
+      return { mime: part.inlineData.mimeType || "image/png", data: Buffer.from(part.inlineData.data, "base64") };
+    },
+
+    async review({ image, refs, rubric }) {
+      const prompt = `${rubric}
+
+The LAST image is the one to review. Any earlier images are reference sheets it must match.
+Return JSON: {"score": 0-100, "issues": ["short, concrete problems"]}. Score 70+ means usable.`;
+      const r = await json(prompt, ReviewSchema, [...refs, image]);
+      return { score: r.score, issues: r.issues, passed: r.score >= 70 };
+    },
+
+    async speech({ text, voice }) {
+      const res = await ai.models.generateContent({
+        model: TTS_MODEL(),
+        contents: [{ role: "user", parts: [{ text }] }],
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+        },
+      });
+      const data = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData?.data;
+      if (!data) throw new Error("Speech generation returned no audio");
+      // Gemini TTS returns raw 24 kHz 16-bit mono PCM.
+      const wav = pcmToWav(Buffer.from(data, "base64"), 24000);
+      return { wav, durationSec: wavDuration(wav) };
+    },
+
+    voices: {
+      narrator: "Charon",
+      pool: ["Kore", "Puck", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr", "Enceladus"],
+    },
+  };
+}
