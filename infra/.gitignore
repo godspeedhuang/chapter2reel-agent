@@ -1,0 +1,20 @@
+# Terraform state and local working files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+.terraform.tfstate.lock.info
+
+# Variable files hold your billing account and emails; only the example is committed
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+
+# Keep the provider lock file
+!.terraform.lock.hcl
+
+# Function zip built by Terraform
+.build/

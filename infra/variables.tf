@@ -1,0 +1,133 @@
+variable "project_id" {
+  description = "GCP project id."
+  type        = string
+  default     = "the-ai-edge-final-project"
+}
+
+variable "region" {
+  description = "Region for Cloud Run, the bucket, Artifact Registry and Vertex AI. Image + TTS models work in us-central1 on the free trial."
+  type        = string
+  default     = "us-central1"
+}
+
+variable "billing_account_id" {
+  description = "Billing account id (XXXXXX-XXXXXX-XXXXXX), used only to attach the budget. Terraform never changes billing itself. Find it with: gcloud billing projects describe the-ai-edge-final-project"
+  type        = string
+}
+
+variable "deploy_service" {
+  description = "Create the Cloud Run service. Leave false until the container image has been pushed (see README step 3)."
+  type        = bool
+  default     = false
+}
+
+variable "image_tag" {
+  description = "Tag of the agent image in Artifact Registry. Use a new tag per build (e.g. a date or git sha) so Terraform rolls out a new revision."
+  type        = string
+  default     = "v1"
+}
+
+variable "max_instances" {
+  description = "Hard ceiling on Cloud Run instances. Keep it at 1 for the course demo so traffic can't scale costs."
+  type        = number
+  default     = 1
+}
+
+variable "invoker_members" {
+  description = "IAM members allowed to call the private service, e.g. [\"user:you@example.com\"]. Teammates go here too."
+  type        = list(string)
+  default     = []
+}
+
+variable "object_ttl_days" {
+  description = "Objects in the media bucket are deleted after this many days, so nothing lingers after the course."
+  type        = number
+  default     = 60
+}
+
+variable "force_destroy_bucket" {
+  description = "Let `terraform destroy` delete the bucket even when it still has files."
+  type        = bool
+  default     = false
+}
+
+# --- Spending cap ------------------------------------------------------------
+
+variable "budget_total_usd" {
+  description = "Hard limit you never want to exceed. Alerts and the kill switch are set below it."
+  type        = number
+  default     = 200
+}
+
+variable "budget_alert_amounts_usd" {
+  description = "Email alerts at these amounts."
+  type        = list(number)
+  default     = [50, 100, 150, 200]
+}
+
+variable "kill_switch_usd" {
+  description = "When reported cost reaches this, the function detaches billing from the project. Kept below budget_total_usd because billing data lags by hours."
+  type        = number
+  default     = 150
+}
+
+variable "kill_switch_dry_run" {
+  description = "true = the function only logs what it would do. Use it to test, then set false."
+  type        = bool
+  default     = false
+}
+
+variable "budget_counts_credits" {
+  description = "false (safest): count gross usage, so trial/promo credits don't hide spend and the cap trips at $X of usage. true: count only what you'd actually pay after credits."
+  type        = bool
+  default     = false
+}
+
+variable "budget_start" {
+  description = "Start of the cumulative budget window."
+  type        = object({ year = number, month = number, day = number })
+  default     = { year = 2026, month = 12, day = 1 }
+}
+
+variable "budget_end" {
+  description = "End of the cumulative budget window."
+  type        = object({ year = number, month = number, day = number })
+  default     = { year = 2027, month = 2, day = 28 }
+}
+
+variable "vertex_quota_caps" {
+  description = "Lowered Vertex AI quotas (README step 6 shows how to find quota_id and dimensions)."
+  type = list(object({
+    name       = string # any unique id, lowercase letters/digits/dashes
+    quota_id   = string
+    dimensions = map(string)
+    value      = number
+  }))
+  default = []
+}
+
+# --- App ---------------------------------------------------------------------
+
+variable "secret_env" {
+  description = "Env vars that come from Secret Manager (none needed while everything runs on Vertex through the service account). Key = env name; its secret id is the kebab-case form (MY_KEY -> my-key). Value = pass it to Cloud Run; set true only after adding a secret version with gcloud."
+  type        = map(bool)
+  default     = {}
+}
+
+variable "text_location" {
+  description = "Vertex location for Gemini text (GOOGLE_CLOUD_LOCATION). Gemini 3.x text is served from the global endpoint."
+  type        = string
+  default     = "global"
+}
+
+variable "app_env" {
+  description = "Plain (non-secret) environment variables for the app. Never put keys here."
+  type        = map(string)
+  default = {
+    MEDIA_BACKEND  = "vertex"
+    MEDIA_LOCATION = "us-central1"
+    TEXT_MODEL     = "gemini-3.5-flash"
+    IMAGE_MODEL    = "gemini-2.5-flash-image"
+    TTS_MODEL      = "gemini-2.5-flash-preview-tts"
+  }
+}

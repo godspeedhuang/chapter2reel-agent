@@ -1,0 +1,34 @@
+# Container for Cloud Run (see infra/README.md). Build from this folder:
+#   docker build --platform linux/amd64 -t <image> .
+FROM node:22-slim AS deps
+WORKDIR /app
+RUN npm install -g pnpm@10
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN pnpm build
+
+FROM node:22-slim AS run
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+RUN npm install -g pnpm@10
+COPY --from=build /app/package.json /app/pnpm-lock.yaml ./
+# Full node_modules (not --prod) so next.config.ts loads without surprises.
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/.next ./.next
+COPY --from=build /app/next.config.ts ./next.config.ts
+COPY --from=build /app/samples ./samples
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=8080 \
+    FFMPEG_PATH=/usr/bin/ffmpeg \
+    DATA_DIR=/mnt/data
+# Runs as root so it can write to the GCS volume Cloud Run mounts at /mnt/data.
+EXPOSE 8080
+CMD ["pnpm", "start", "-H", "0.0.0.0", "-p", "8080"]

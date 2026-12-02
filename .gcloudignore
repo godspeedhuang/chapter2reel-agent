@@ -1,0 +1,4 @@
+# Used by `gcloud builds submit` (README option B). Same rules as Docker, but
+# the Dockerfile itself must be uploaded.
+#!include:.dockerignore
+!Dockerfile

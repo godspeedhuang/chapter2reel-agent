@@ -1,0 +1,12 @@
+node_modules
+.next
+data
+research
+*.log
+.env
+.env.*
+!.env.example
+Dockerfile
+.dockerignore
+.gcloudignore
+infra

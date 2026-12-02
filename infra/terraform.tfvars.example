@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars (gitignored) and fill in. No secrets go in this file.
+
+billing_account_id = "XXXXXX-XXXXXX-XXXXXX"
+
+# Who may open the private Cloud Run service.
+invoker_members = [
+  "user:you@example.com",
+  # "user:teammate@example.com",
+]
+
+# Spending cap (defaults shown). Test with dry run first, then set false.
+budget_total_usd    = 200
+kill_switch_usd     = 150
+kill_switch_dry_run = true
+
+# Step 5: set true after the image is pushed.
+deploy_service = false
+image_tag      = "v1"
+
+# Step 6: Vertex quota caps (see README for how to find quota ids).
+vertex_quota_caps = []
