@@ -1,0 +1,76 @@
+# Novel Adaptation Agent (Project 2 MVP)
+
+An LLM agent that turns a web-novel chapter into a vertical (9:16) anime motion comic: character cards, reference sheets, a storyboard, panel images, narration and dialogue voices, and a final MP4 with subtitles. The user stays in the loop at three approval gates.
+
+15.071 The AI Edge, Project 2. Demo chapter: *Forge of Destiny*, "Prologue-Smelting" by Yrsillar (Royal Road), taken from the Project 1 dataset for a classroom demo. The text belongs to its author.
+
+## Quick start
+
+```bash
+cd agent
+pnpm install
+cp .env.example .env.local   # then: gcloud auth application-default login
+pnpm dev                     # http://localhost:3000
+```
+
+In the copilot panel, click **Adapt the demo chapter**. The demo chapter file is not in git; see `samples/README.md` to recreate it.
+
+- Everything runs on Vertex AI through ADC (`gcloud auth application-default login`, project `GOOGLE_CLOUD_PROJECT`); no API keys. Text in `GOOGLE_CLOUD_LOCATION=global`, images and voice in `MEDIA_LOCATION=us-central1`. Needs a GCP account with paid billing (the Free Trial gets 403). Read `CLAUDE.md` for the cost rules first.
+- `MEDIA_BACKEND=vertex`: real images and voice. `MEDIA_BACKEND=mock`: placeholder images, silent voice and a fake critic, so only the text calls cost money.
+- One `TEXT_MODEL` (default `gemini-3.5-flash`) for the agent and the tools; `AGENT_MODEL` optionally overrides the agent's.
+- `pnpm smoke` runs the whole pipeline without the agent (gates auto-approved). Good for checking keys and ffmpeg.
+- ffmpeg: uses `ffmpeg` on PATH (`brew install ffmpeg`), else the bundled `ffmpeg-static`.
+
+## System architecture
+
+```
+Browser (Next.js page)
+  ├─ Workspace: Novel → Characters → Storyboard → Render → Preview   (polls /api/project)
+  └─ CopilotKit sidebar  ── approval cards (useHumanInTheLoop: request_approval)
+          │  AG-UI over SSE
+          ▼
+Next.js server  /api/copilotkit
+  └─ CopilotRuntime + BuiltInAgent (Gemini), maxSteps 25
+        └─ server tools (lib/agent) → lib/tools
+              ├─ get_workflow_plan  ← state machine (lib/workflow/plan.ts)
+              ├─ load_chapter, extract_characters, update_character
+              ├─ generate_character_sheets  ─┐
+              ├─ write_storyboard, update_shot │ image → vision critic → retry ≤2
+              ├─ estimate_cost                 │ (lib/tools generateReviewed)
+              ├─ render_shots, regenerate_shot ┘
+              ├─ synthesize_voices  (narrator + one fixed voice per character)
+              └─ compose_video      (ffmpeg, fixed arguments)
+                    │
+                    ▼
+        providers (lib/providers): vertex | mock media (text always Vertex)      data/projects/current/*.json + media
+```
+
+### The agentic workflow
+
+1. **State machine decides, the LLM executes.** `get_workflow_plan` reads the project files and returns the single `next_action`. The agent's loop is: plan → do next_action → tell the user → plan again. Order, preconditions and "what is done" live in code, so the agent cannot skip a step or spend before approval. (Design borrowed from ArcReel's `get_workflow_plan`, ADR 0134.)
+2. **Human-in-the-loop gates.** Characters, storyboard and cost each need an explicit Approve in the chat. The card writes the decision to the server; the agent only learns it from the tool result and the next plan.
+3. **Critic loop for consistency.** Every character sheet and panel is scored by a vision model against the reference sheets. Under 70, it is redrawn with the critic's issues added to the prompt, up to 2 retries; the best attempt is kept and low scores are flagged in the UI.
+4. **Asset-first consistency.** Characters get three-view reference sheets first. Each panel is generated with the sheets of the characters on screen, plus the previous panel unless the shot starts a new scene. Outfit changes are separate `states` drawn from the base sheet.
+5. **Fixed tools, no shell.** ffmpeg runs with arguments built from the storyboard. The agent never writes commands, so no sandbox is needed.
+
+### Data
+
+`data/projects/current/` holds `project.json` (chapter, characters, shots, gates, cost, log), `characters/`, `shots/`, `audio/`, `output/final-*.mp4` and `output/subtitles.srt`. Editing a character or a shot clears only what depends on it.
+
+## Code map
+
+| Path | What |
+| --- | --- |
+| `lib/workflow/plan.ts` | State machine |
+| `lib/tools/index.ts` | Tool implementations (also used by `scripts/smoke.ts`) |
+| `lib/tools/prompts.ts` | Prompts and critic rubrics |
+| `lib/agent/index.ts` | CopilotKit `BuiltInAgent`, tool wrappers, system prompt |
+| `lib/providers/` | `gemini.ts` (Vertex), `mock.ts` |
+| `lib/media/compose.ts` | ffmpeg: Ken Burns, audio, subtitles |
+| `components/` | Workspace UI, approval card |
+
+## Responsible AI notes
+
+- Source text belongs to its author; the demo is for coursework. A real product needs adaptation rights (as Fanqie's licensing flow does).
+- Every spend is shown and approved before it happens; the estimate is list-price based.
+- Output is AI-generated and should be labeled as such when published.
