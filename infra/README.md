@@ -1,6 +1,6 @@
 # infra/ — GCP setup for the Project 2 agent (Terraform)
 
-Terraform for running the novel-adaptation agent (the parent folder) on GCP
+Terraform for running the Chapter2Reel agent (the parent folder) on GCP
 project `the-ai-edge-final-project`. Text, images and TTS all go through Vertex
 AI with a service account, so the app needs **no API keys**.
 

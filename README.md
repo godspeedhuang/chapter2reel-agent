@@ -1,4 +1,4 @@
-# Novel Adaptation Agent (Project 2 MVP)
+# Chapter2Reel Agent (Project 2 MVP)
 
 An LLM agent that turns a web-novel chapter into a vertical (9:16) anime motion comic: character cards, reference sheets, a storyboard, panel images, narration and dialogue voices, and a final MP4 with subtitles. The user stays in the loop at three approval gates.
 

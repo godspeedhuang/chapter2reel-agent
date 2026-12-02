@@ -39,7 +39,7 @@ resource "google_project_service" "apis" {
 # ---------------------------------------------------------------------------
 resource "google_service_account" "agent" {
   account_id   = "${local.name}-run"
-  display_name = "Novel adaptation agent (Cloud Run runtime)"
+  display_name = "Chapter2Reel agent (Cloud Run runtime)"
   depends_on   = [google_project_service.apis]
 }
 
@@ -88,7 +88,7 @@ resource "google_artifact_registry_repository" "agent" {
   repository_id          = local.repo_id
   location               = var.region
   format                 = "DOCKER"
-  description            = "Novel adaptation agent images"
+  description            = "Chapter2Reel agent images"
   cleanup_policy_dry_run = false
 
   cleanup_policies {

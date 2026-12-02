@@ -1,4 +1,4 @@
-# Novel Adaptation Agent: rules for Claude
+# Chapter2Reel Agent: rules for Claude
 
 Project 2 of 15.071 The AI Edge. Overview and setup: `README.md`.
 

@@ -25,7 +25,7 @@ export function Workspace() {
     <main className="flex h-screen flex-col">
       <header className="flex items-center justify-between border-b border-[var(--line)] px-6 py-3">
         <div>
-          <h1 className="text-lg font-semibold">Novel Adaptation Agent</h1>
+          <h1 className="text-lg font-semibold">Chapter2Reel Agent</h1>
           <p className="text-xs text-[var(--muted)]">
             {snap?.project.chapter ? `${snap.project.chapter.title} · ${snap.project.chapter.chapterTitle}` : "No chapter yet"}
           </p>

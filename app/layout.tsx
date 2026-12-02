@@ -3,7 +3,7 @@ import "@copilotkit/react-core/v2/styles.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Novel Adaptation Agent",
+  title: "Chapter2Reel Agent",
   description: "An agent that turns a web-novel chapter into an anime motion comic.",
 };
 
