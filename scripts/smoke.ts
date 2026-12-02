@@ -1,5 +1,5 @@
 // Runs the whole pipeline without the agent, gates auto-approved.
-// MEDIA_BACKEND=mock pnpm smoke   (free)  |  MEDIA_BACKEND=vertex pnpm smoke  (paid, read CLAUDE.md)
+// MEDIA_BACKEND=mock pnpm smoke   (free)  |  MEDIA_BACKEND=vertex pnpm smoke  (paid, read AGENTS.md)
 import * as t from "../lib/tools";
 
 async function main() {

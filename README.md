@@ -15,7 +15,7 @@ pnpm dev                     # http://localhost:3000
 
 In the copilot panel, click **Adapt the demo chapter**. The demo chapter file is not in git; see `samples/README.md` to recreate it.
 
-- Everything runs on Vertex AI through ADC (`gcloud auth application-default login`, project `GOOGLE_CLOUD_PROJECT`); no API keys. Text in `GOOGLE_CLOUD_LOCATION=global`, images and voice in `MEDIA_LOCATION=us-central1`. Needs a GCP account with paid billing (the Free Trial gets 403). Read `CLAUDE.md` for the cost rules first.
+- Everything runs on Vertex AI through ADC (`gcloud auth application-default login`, project `GOOGLE_CLOUD_PROJECT`); no API keys. Text in `GOOGLE_CLOUD_LOCATION=global`, images and voice in `MEDIA_LOCATION=us-central1`. Needs a GCP account with paid billing (the Free Trial gets 403). Read `AGENTS.md` for the cost rules first.
 - `MEDIA_BACKEND=vertex`: real images and voice. `MEDIA_BACKEND=mock`: placeholder images, silent voice and a fake critic, so only the text calls cost money.
 - One `TEXT_MODEL` (default `gemini-3.5-flash`) for the agent and the tools; `AGENT_MODEL` optionally overrides the agent's.
 - `pnpm smoke` runs the whole pipeline without the agent (gates auto-approved). Good for checking keys and ffmpeg.
