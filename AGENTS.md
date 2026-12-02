@@ -1,4 +1,4 @@
-# Chapter2Reel Agent: notes for coding agents
+# AGENTS.md: chapter2reel-agent
 
 Project 2 of 15.071 The AI Edge (MIT, Fall 2026), team of three: Yinqi (Erich) Yu, Hongyu Yue, Syuan-Bo Huang. **Due 2026-12-08**, Demo Day 2026-12-09. Overview and setup: `README.md`. Status and day plan: `PLAN.md`.
 
