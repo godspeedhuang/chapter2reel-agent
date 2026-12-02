@@ -1,0 +1,137 @@
+import { createVertex } from "@ai-sdk/google-vertex";
+import { BuiltInAgent, defineTool } from "@copilotkit/runtime/v2";
+import { z } from "zod";
+import { TEXT_MODEL } from "../providers/gemini";
+import * as t from "../tools";
+
+// Server tools wrap lib/tools. Errors are returned as data so the agent can read the
+// reason and recover instead of the run failing.
+function safe<A>(fn: (a: A) => Promise<unknown>) {
+  return async (a: A) => {
+    try {
+      return await fn(a);
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e), next: (await t.getWorkflowPlan()).next_action };
+    }
+  };
+}
+
+const tools = [
+  defineTool({
+    name: "get_workflow_plan",
+    description:
+      "Authoritative project state and the ONE next action to take. Call it first, and again after every step.",
+    parameters: z.object({}),
+    execute: safe(() => t.getWorkflowPlan()),
+  }),
+  defineTool({
+    name: "load_chapter",
+    description:
+      "Start a new project from a chapter. Omit text to use the bundled demo chapter (Forge of Destiny, prologue). This clears the current project.",
+    parameters: z.object({ text: z.string().optional(), title: z.string().optional() }),
+    execute: safe((a) => t.loadChapter(a)),
+  }),
+  defineTool({
+    name: "extract_characters",
+    description: "Read the chapter and draft character cards (appearance, personality, outfit states).",
+    parameters: z.object({}),
+    execute: safe(() => t.extractCharacters()),
+  }),
+  defineTool({
+    name: "update_character",
+    description: "Edit a character card. Changing appearance clears that character's sheets and the shots that use them.",
+    parameters: z.object({
+      id: z.string(),
+      name: z.string().optional(),
+      appearance: z.string().optional(),
+      personality: z.string().optional(),
+    }),
+    execute: safe((a) => t.updateCharacter(a)),
+  }),
+  defineTool({
+    name: "generate_character_sheets",
+    description:
+      "Draw three-view reference sheets for approved characters. Each sheet is reviewed by a vision critic and redrawn up to 2 times if it scores under 70. Pass ids (\"id\" or \"id:state\") to redraw specific ones.",
+    parameters: z.object({ ids: z.array(z.string()).optional() }),
+    execute: safe((a) => t.generateCharacterSheets(a)),
+  }),
+  defineTool({
+    name: "write_storyboard",
+    description: "Write the shot list (default 8 shots) from the chapter and the approved cast.",
+    parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional() }),
+    execute: safe((a) => t.writeStoryboard(a)),
+  }),
+  defineTool({
+    name: "update_shot",
+    description: "Edit one shot's visual, camera, narration or dialogue. Clears the image or audio that depends on it.",
+    parameters: z.object({
+      id: z.string(),
+      visual: z.string().optional(),
+      camera: z.string().optional(),
+      narration: z.string().optional(),
+      dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })).optional(),
+    }),
+    execute: safe((a) => t.updateShot(a)),
+  }),
+  defineTool({
+    name: "estimate_cost",
+    description: "Estimate the USD cost of rendering and voicing before spending anything.",
+    parameters: z.object({}),
+    execute: safe(() => t.estimateCost()),
+  }),
+  defineTool({
+    name: "render_shots",
+    description:
+      "Render shot images using the character sheets (and the previous panel for continuity). Each image is reviewed and redrawn up to 2 times. Pass ids to redo specific shots.",
+    parameters: z.object({ ids: z.array(z.string()).optional() }),
+    execute: safe((a) => t.renderShots(a)),
+  }),
+  defineTool({
+    name: "regenerate_shot",
+    description: "Redraw one shot with a director's note, e.g. 'make it night' or 'show her face'.",
+    parameters: z.object({ id: z.string(), note: z.string() }),
+    execute: safe((a) => t.regenerateShot(a)),
+  }),
+  defineTool({
+    name: "synthesize_voices",
+    description: "Voice narration (narrator voice) and dialogue (one fixed voice per character) for every shot.",
+    parameters: z.object({ ids: z.array(z.string()).optional() }),
+    execute: safe((a) => t.synthesizeVoices(a)),
+  }),
+  defineTool({
+    name: "compose_video",
+    description: "Compose the final 9:16 video: Ken Burns motion, audio and burned-in subtitles.",
+    parameters: z.object({}),
+    execute: safe(() => t.composeFinalVideo()),
+  }),
+];
+
+const PROMPT = `You are the director of a small studio that adapts web-novel chapters into vertical anime motion comics.
+You work inside a workspace the user can see (stages: Novel, Characters, Storyboard, Render, Preview). It refreshes by itself after your tools run.
+
+How you work:
+1. Call get_workflow_plan. It is the only source of truth for what to do next.
+2. Do its next_action with the matching tool. When next_action is request_approval, call the request_approval tool with that gate and a short summary of what the user is approving (for cost, include the dollar amount). Never skip an approval and never approve on the user's behalf.
+3. After each tool, tell the user in one or two sentences what changed (e.g. "Drew 3 character sheets; Ling Qi needed 2 retries because the hair color drifted."), then call get_workflow_plan again and keep going until you reach an approval or "done".
+4. If a tool returns "error", read it, fix the cause if you can, otherwise explain it plainly.
+5. If the user asks for a change (edit a character, rewrite a shot, redraw a panel), use the edit tools, then continue from the plan.
+6. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
+
+Keep messages short and concrete. Write in English unless the user writes in another language.`;
+
+// The agent uses TEXT_MODEL on Vertex (ADC, GOOGLE_CLOUD_LOCATION). AGENT_MODEL optionally overrides the model id.
+function agentModel() {
+  return createVertex({ project: process.env.GOOGLE_CLOUD_PROJECT, location: process.env.GOOGLE_CLOUD_LOCATION || "global" })(
+    process.env.AGENT_MODEL || TEXT_MODEL(),
+  );
+}
+
+export function createAgent() {
+  return new BuiltInAgent({
+    model: agentModel(),
+    prompt: PROMPT,
+    tools,
+    maxSteps: 25,
+    temperature: 0.3,
+  });
+}
