@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useProject } from "./useProject";
 
 // Inside the chat: CopilotKit tokens (see DESIGN.md), plus the theme orange #f0a35e for fills and focus. Amber #fcd34d means over the estimate.
@@ -10,6 +11,22 @@ const share = (part: number, whole: number) => (whole ? Math.round((part / whole
 /** Usage indicator under the chat input (a ring, like Claude Code's plan usage) with a popover of spend. */
 export function CostMeter() {
   const snap = useProject();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // Open the panel just above the ring, right-aligned to it and clamped to the viewport,
+  // wherever the chat window sits (like Claude's usage popover; covering the input is fine).
+  useEffect(() => {
+    const el = panel.current;
+    const place = (e: Event) => {
+      const b = trigger.current?.getBoundingClientRect();
+      if (!b || (e as ToggleEvent).newState !== "open" || !el) return;
+      el.style.right = `${Math.max(8, window.innerWidth - b.right)}px`;
+      el.style.bottom = `${window.innerHeight - b.top + 6}px`;
+      el.style.maxHeight = `${Math.max(120, b.top - 14)}px`;
+    };
+    el?.addEventListener("beforetoggle", place);
+    return () => el?.removeEventListener("beforetoggle", place);
+  }, [snap === undefined]);
   if (!snap) return null;
   const { usage, cost } = snap.project;
   const spent = usage?.usd ?? 0;
@@ -23,6 +40,7 @@ export function CostMeter() {
   return (
     <div className="flex w-full justify-end px-3 py-1">
       <button
+        ref={trigger}
         popoverTarget="cost-meter"
         aria-label={`Spent ${usd(spent)}. Show usage details.`}
         className="pointer-events-auto flex items-center gap-2 rounded-md px-2 py-1 text-xs tabular-nums text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[#f0a35e]"
@@ -30,7 +48,7 @@ export function CostMeter() {
         {usd(spent)}
         {usage?.unpriced?.length ? "+" : ""}
         <svg width="16" height="16" viewBox="0 0 36 36" aria-hidden>
-          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--muted)" strokeWidth="5" />
+          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--muted-foreground)" strokeOpacity={0.4} strokeWidth="5" />
           <circle
             cx="18"
             cy="18"
@@ -44,11 +62,12 @@ export function CostMeter() {
         </svg>
       </button>
 
-      {/* Native popover: light dismiss and Escape for free. Pinned above the chat input. The chat input wrapper sets pointer-events: none, hence pointer-events-auto. */}
+      {/* Native popover: light dismiss and Escape for free. Placed above the ring on open (see place). The chat input wrapper sets pointer-events: none, hence pointer-events-auto. */}
       <div
+        ref={panel}
         id="cost-meter"
         popover="auto"
-        className="pointer-events-auto m-0 w-[22rem] rounded-lg border border-[var(--border)] bg-[var(--card)] p-0 text-sm text-[var(--card-foreground)]"
+        className="pointer-events-auto m-0 w-[22rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card)] p-0 text-sm text-[var(--card-foreground)]"
         style={{ inset: "auto 1rem 5.5rem auto" }}
       >
         <div className="px-4 pt-3 pb-1 text-[var(--muted-foreground)]">Generation spend, Vertex list prices</div>
