@@ -71,7 +71,7 @@ function ApprovalCard(props: {
       : gate === "storyboard"
         ? `${p?.shots.length ?? 0} shots, about ${Math.round(p?.shots.reduce((n, s) => n + s.durationSec, 0) ?? 0)} s`
         : p?.cost
-          ? `$${p.cost.usd.toFixed(2)} · ${p.cost.images} images · ${p.cost.ttsCharacters} TTS chars`
+          ? `about $${p.cost.usd.toFixed(2)} (max $${p.cost.maxUsd.toFixed(2)}), ${p.cost.images} images, ${p.cost.ttsCharacters} TTS chars`
           : undefined;
 
   const done = props.status === "complete";

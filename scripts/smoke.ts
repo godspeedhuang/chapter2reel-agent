@@ -11,11 +11,11 @@ async function main() {
   await step("load_chapter", () => t.loadChapter({}));
   await step("extract_characters", () => t.extractCharacters());
   await step("approve characters", () => t.recordGate("characters", true));
-  await step("generate_character_sheets", () => t.generateCharacterSheets({}));
   await step("write_storyboard", () => t.writeStoryboard({ targetShots: 6 }));
   await step("approve storyboard", () => t.recordGate("storyboard", true));
   await step("estimate_cost", () => t.estimateCost());
   await step("approve cost", () => t.recordGate("cost", true));
+  await step("generate_character_sheets", () => t.generateCharacterSheets({}));
   await step("render_shots", () => t.renderShots({}));
   await step("synthesize_voices", () => t.synthesizeVoices({}));
   await step("compose_video", () => t.composeFinalVideo());

@@ -51,13 +51,13 @@ const tools = [
   defineTool({
     name: "generate_character_sheets",
     description:
-      "Draw three-view reference sheets for approved characters. Each sheet is reviewed by a vision critic and redrawn up to 2 times if it scores under 70. Pass ids (\"id\" or \"id:state\") to redraw specific ones.",
+      "Draw three-view reference sheets for the characters (only after the cost is approved). Each sheet is reviewed by a vision critic and redrawn up to 2 times if it scores under 70. Pass ids (\"id\" or \"id:state\") to redraw specific ones.",
     parameters: z.object({ ids: z.array(z.string()).optional() }),
     execute: safe((a) => t.generateCharacterSheets(a)),
   }),
   defineTool({
     name: "write_storyboard",
-    description: "Write the shot list (default 8 shots) from the chapter and the approved cast.",
+    description: "Write the shot list (default 8 shots) from the chapter and the approved character cards.",
     parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional() }),
     execute: safe((a) => t.writeStoryboard(a)),
   }),
@@ -75,7 +75,7 @@ const tools = [
   }),
   defineTool({
     name: "estimate_cost",
-    description: "Estimate the USD cost of rendering and voicing before spending anything.",
+    description: "Estimate the USD cost of character sheets, shot images and voices before spending anything.",
     parameters: z.object({}),
     execute: safe(() => t.estimateCost()),
   }),

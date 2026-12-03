@@ -34,10 +34,10 @@ Next.js server  /api/copilotkit
         └─ server tools (lib/agent) → lib/tools
               ├─ get_workflow_plan  ← state machine (lib/workflow/plan.ts)
               ├─ load_chapter, extract_characters, update_character
-              ├─ generate_character_sheets  ─┐
-              ├─ write_storyboard, update_shot │ image → vision critic → retry ≤2
-              ├─ estimate_cost                 │ (lib/tools generateReviewed)
-              ├─ render_shots, regenerate_shot ┘
+              ├─ write_storyboard, update_shot
+              ├─ estimate_cost              (every paid step below needs the cost gate)
+              ├─ generate_character_sheets  ─┐ image → vision critic → retry ≤2
+              ├─ render_shots, regenerate_shot ┘ (lib/tools generateReviewed)
               ├─ synthesize_voices  (narrator + one fixed voice per character)
               └─ compose_video      (ffmpeg, fixed arguments)
                     │
@@ -48,7 +48,7 @@ Next.js server  /api/copilotkit
 ### The agentic workflow
 
 1. **State machine decides, the LLM executes.** `get_workflow_plan` reads the project files and returns the single `next_action`. The agent's loop is: plan → do next_action → tell the user → plan again. Order, preconditions and "what is done" live in code, so the agent cannot skip a step or spend before approval. (Design borrowed from ArcReel's `get_workflow_plan`, ADR 0134.)
-2. **Human-in-the-loop gates.** Characters, storyboard and cost each need an explicit Approve in the chat. The card writes the decision to the server; the agent only learns it from the tool result and the next plan.
+2. **Human-in-the-loop gates.** Characters (cards only), storyboard and cost each need an explicit Approve in the chat. Nothing paid runs before the cost gate: the estimate covers character sheets, shot images (with a worst case for critic retries) and voices. The card writes the decision to the server; the agent only learns it from the tool result and the next plan.
 3. **Critic loop for consistency.** Every character sheet and panel is scored by a vision model against the reference sheets. Under 70, it is redrawn with the critic's issues added to the prompt, up to 2 retries; the best attempt is kept and low scores are flagged in the UI.
 4. **Asset-first consistency.** Characters get three-view reference sheets first. Each panel is generated with the sheets of the characters on screen, plus the previous panel unless the shot starts a new scene. Outfit changes are separate `states` drawn from the base sheet.
 5. **Fixed tools, no shell.** ffmpeg runs with arguments built from the storyboard. The agent never writes commands, so no sandbox is needed.

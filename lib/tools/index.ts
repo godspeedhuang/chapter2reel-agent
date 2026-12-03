@@ -139,6 +139,9 @@ export async function updateCharacter(input: { id: string; appearance?: string; 
       c.states.forEach((s) => Object.assign(s, { sheet: undefined, review: undefined, attempts: undefined }));
       p.shots.filter((s) => s.characters.some((x) => x.split(":")[0] === c.id)).forEach((s) => (s.image = undefined));
       p.video = undefined;
+      // Redrawing costs money, so the spend needs a fresh estimate and approval.
+      p.cost = undefined;
+      p.gates.cost = { approved: false };
     }
     log(p, `Updated character ${c.name}.`);
   });
@@ -155,7 +158,7 @@ export async function recordGate(gate: GateId, approved: boolean, note?: string)
 
 export async function generateCharacterSheets(input: { ids?: string[] }) {
   const p0 = await loadProject();
-  if (!p0.gates.characters.approved) throw new Error("Characters are not approved yet. Ask the user first (request_approval with gate=characters).");
+  if (!p0.gates.cost.approved) throw new Error("The cost is not approved yet. Write the storyboard, estimate the cost and ask the user first.");
   const todo = p0.characters.flatMap((c) =>
     c.states.filter((s) => !s.sheet || input.ids?.includes(c.id) || input.ids?.includes(`${c.id}:${s.id}`)).map((s) => ({ c, s })),
   );
@@ -269,20 +272,28 @@ export async function updateShot(input: { id: string; visual?: string; camera?: 
 export async function estimateCost() {
   const p0 = await loadProject();
   const provider = getProvider();
-  const images = p0.shots.filter((s) => !s.image).length;
+  const sheets = p0.characters.flatMap((c) => c.states).filter((s) => !s.sheet).length;
+  const shots = p0.shots.filter((s) => !s.image).length;
+  const images = sheets + shots;
   const reviews = images; // one vision call per image, priced like text: negligible
-  const ttsCharacters = p0.shots.reduce((n, s) => n + s.narration.length + s.dialogue.reduce((m, d) => m + d.line.length, 0), 0);
+  const ttsCharacters = p0.shots
+    .filter((s) => !s.audio)
+    .reduce((n, s) => n + s.narration.length + s.dialogue.reduce((m, d) => m + d.line.length, 0), 0);
   const expectedImages = Math.ceil(images * 1.5); // allow for critic retries
-  const usd = provider.name === "mock" ? 0 : expectedImages * PRICE.imageUsd + (ttsCharacters / 1000) * PRICE.ttsUsdPer1kChars;
+  const maxImages = images * (MAX_RETRIES + 1);
+  const ttsUsd = (ttsCharacters / 1000) * PRICE.ttsUsdPer1kChars;
+  const mock = provider.name === "mock";
+  const usd = mock ? 0 : expectedImages * PRICE.imageUsd + ttsUsd;
+  const maxUsd = mock ? 0 : maxImages * PRICE.imageUsd + ttsUsd;
   const p = await updateProject((p) => {
     p.cost = {
       images: expectedImages,
       ttsCharacters,
       usd,
-      notes:
-        provider.name === "mock"
-          ? "Mock mode: no API calls, $0."
-          : `${images} shots x ~1.5 attempts at ~$${PRICE.imageUsd}/image, ${reviews} reviews, ${ttsCharacters} TTS characters. List-price estimate.`,
+      maxUsd,
+      notes: mock
+        ? "Mock media: no image or voice calls, $0."
+        : `${sheets} character sheets + ${shots} shots, ~1.5 attempts each (max ${MAX_RETRIES + 1}) at ~$${PRICE.imageUsd}/image, ${reviews} reviews, ${ttsCharacters} TTS characters. List-price estimate.`,
     };
     p.gates.cost = { approved: false };
     log(p, `Estimated cost: $${usd.toFixed(2)}.`);
@@ -293,6 +304,7 @@ export async function estimateCost() {
 export async function renderShots(input: { ids?: string[] }) {
   const p0 = await loadProject();
   if (!p0.gates.storyboard.approved || !p0.gates.cost.approved) throw new Error("Storyboard and cost must be approved first.");
+  if (p0.characters.some((c) => c.states.some((s) => !s.sheet))) throw new Error("Draw the character sheets first (generate_character_sheets).");
   const ids = p0.shots.filter((s) => !s.image || input.ids?.includes(s.id)).map((s) => s.id);
   const results: { id: string; score: number; passed: boolean; attempts: number }[] = [];
   // Sequential on purpose: each shot can use the previous panel as a continuity reference.

@@ -74,21 +74,14 @@ export function computePlan(p: Project): WorkflowPlan {
       ...base,
       stage: "characters",
       next_action: { type: "request_approval", gate: "characters" },
-      why: "Character cards are drafted. The user must approve them before any images are generated.",
-    };
-  if (pendingSheets.length)
-    return {
-      ...base,
-      stage: "characters",
-      next_action: { type: "generate_character_sheets", pending: pendingSheets },
-      why: `${pendingSheets.length} character reference sheet(s) still need to be drawn.`,
+      why: "Character cards are drafted. The user must approve them before the storyboard is written.",
     };
   if (p.shots.length === 0)
     return {
       ...base,
       stage: "storyboard",
       next_action: { type: "write_storyboard" },
-      why: "Character sheets are ready. Next, write the storyboard.",
+      why: "The cast is approved. Next, write the storyboard.",
     };
   if (!p.gates.storyboard.approved)
     return {
@@ -102,14 +95,22 @@ export function computePlan(p: Project): WorkflowPlan {
       ...base,
       stage: "render",
       next_action: { type: "estimate_cost" },
-      why: "Estimate what rendering and voicing will cost before spending anything.",
+      why: "Estimate what character sheets, shot images and voices will cost before spending anything.",
     };
   if (!p.gates.cost.approved)
     return {
       ...base,
       stage: "render",
       next_action: { type: "request_approval", gate: "cost" },
-      why: `Rendering will cost about $${p.cost.usd.toFixed(2)}. The user must approve the spend.`,
+      why: `Images and voices will cost about $${p.cost.usd.toFixed(2)} (at most $${p.cost.maxUsd.toFixed(2)} if every image needs all retries). The user must approve the spend.`,
+    };
+  // Nothing paid happens above this line: every image and voice comes after the cost gate.
+  if (pendingSheets.length)
+    return {
+      ...base,
+      stage: "characters",
+      next_action: { type: "generate_character_sheets", pending: pendingSheets },
+      why: `${pendingSheets.length} character reference sheet(s) still need to be drawn.`,
     };
   if (pendingImages.length)
     return {

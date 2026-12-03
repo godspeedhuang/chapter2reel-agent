@@ -70,7 +70,10 @@ export interface ImageReview {
 export interface CostEstimate {
   images: number;
   ttsCharacters: number;
+  /** Expected spend (about 1.5 attempts per image). */
   usd: number;
+  /** Worst case: every image takes all critic retries. */
+  maxUsd: number;
   notes: string;
 }
 
