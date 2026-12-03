@@ -5,6 +5,8 @@ flowchart LR
     REPO["Git repo<br/>gitleaks hook + CI"]
   end
 
+  TEAM["Teammates (ADC)<br/>teammates var"]
+
   subgraph GCP["GCP project: the-ai-edge-final-project"]
     subgraph SERVING["Serving (us-central1)"]
       AR[("Artifact Registry<br/>chapter2reel<br/>keeps 3 newest")]
@@ -14,6 +16,7 @@ flowchart LR
     subgraph STORAGE["Storage"]
       DATA[("GCS data bucket<br/>/mnt/data, 60-day TTL")]
       SM[("Secret Manager<br/>empty by default")]
+      SAMPLES[("GCS samples bucket<br/>demo chapter, versioned")]
     end
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
@@ -42,6 +45,10 @@ flowchart LR
   SA -- "aiplatform.user" --> TEXT
   SA -- "aiplatform.user" --> MEDIA
   RUN -- "images, audio, state<br/>(storage.objectUser)" --> DATA
+  DEV -- "upload chapter" --> SAMPLES
+  TEAM -- "ADC calls<br/>(aiplatform.user)" --> TEXT
+  TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
+  TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
   QUOTA -. "caps requests" .-> MEDIA
   QUOTA -. "caps requests" .-> TEXT
@@ -51,4 +58,4 @@ flowchart LR
   FN -- "detach billing<br/>(billing.projectManager)" --> BA
 
   classDef ext stroke-dasharray: 5 5
-  class TEXT,MEDIA,DEV,REPO,BA ext
+  class TEXT,MEDIA,DEV,REPO,BA,TEAM ext

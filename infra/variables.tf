@@ -131,3 +131,9 @@ variable "app_env" {
     TTS_MODEL      = "gemini-2.5-flash-preview-tts"
   }
 }
+
+variable "teammates" {
+  description = "Teammate Google accounts (plain emails, no \"user:\" prefix). Each gets Vertex access on the project and read access to the samples bucket. Put real emails only in terraform.tfvars (gitignored)."
+  type        = list(string)
+  default     = []
+}

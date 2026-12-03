@@ -28,6 +28,8 @@ flowchart LR
     REPO["Git repo<br/>gitleaks hook + CI"]
   end
 
+  TEAM["Teammates (ADC)<br/>teammates var"]
+
   subgraph GCP["GCP project: the-ai-edge-final-project"]
     subgraph SERVING["Serving (us-central1)"]
       AR[("Artifact Registry<br/>chapter2reel<br/>keeps 3 newest")]
@@ -37,6 +39,7 @@ flowchart LR
     subgraph STORAGE["Storage"]
       DATA[("GCS data bucket<br/>/mnt/data, 60-day TTL")]
       SM[("Secret Manager<br/>empty by default")]
+      SAMPLES[("GCS samples bucket<br/>demo chapter, versioned")]
     end
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
@@ -65,6 +68,10 @@ flowchart LR
   SA -- "aiplatform.user" --> TEXT
   SA -- "aiplatform.user" --> MEDIA
   RUN -- "images, audio, state<br/>(storage.objectUser)" --> DATA
+  DEV -- "upload chapter" --> SAMPLES
+  TEAM -- "ADC calls<br/>(aiplatform.user)" --> TEXT
+  TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
+  TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
   QUOTA -. "caps requests" .-> MEDIA
   QUOTA -. "caps requests" .-> TEXT
@@ -74,7 +81,7 @@ flowchart LR
   FN -- "detach billing<br/>(billing.projectManager)" --> BA
 
   classDef ext stroke-dasharray: 5 5
-  class TEXT,MEDIA,DEV,REPO,BA ext
+  class TEXT,MEDIA,DEV,REPO,BA,TEAM ext
 ```
 
 ## How the $200 cap works
@@ -126,6 +133,8 @@ it unlinked for weeks, or Google may delete the project's resources.
 | APIs: Vertex AI, Cloud Run, Artifact Registry, Cloud Build, Storage, IAM, Secret Manager, Billing Budgets, Cloud Billing, Cloud Functions, Eventarc, Pub/Sub, Cloud Quotas | enabling is free; left on at destroy |
 | Service account `chapter2reel-run` | `aiplatform.user` on the project, `storage.objectUser` on the data bucket only |
 | GCS bucket `<project>-chapter2reel-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
+| GCS bucket `<project>-chapter2reel-samples` | the demo chapter text. Private, versioned, no TTL, never force-deleted |
+| Teammate access (`teammates`) | per email: `aiplatform.user` and `serviceusage.serviceUsageConsumer` on the project, `storage.objectViewer` on the samples bucket only. Nothing on the data bucket |
 | Artifact Registry `chapter2reel` | keeps the 3 newest images |
 | Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private |
 | Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only, plus `serviceusage.serviceUsageConsumer` (Eventarc requires it for the trigger) |
@@ -266,6 +275,26 @@ vertex_quota_caps = [
 `terraform apply`, then check under *IAM & Admin → Quotas*. If a model has no
 per-project quota (Gemini models on Dynamic Shared Quota don't), the kill
 switch, `max_instances = 1` and the app's own cost gate are the limits for it.
+
+### 7. Add a teammate
+
+Put their Google account in `teammates` in `terraform.tfvars` (plain email,
+never in committed files), then `terraform plan -out tfplan && terraform apply tfplan`.
+Upload the demo chapter once (path in `../samples/README.md`):
+
+```bash
+gcloud storage cp ../samples/<chapter>.json "$(terraform output -raw samples_bucket)/"
+```
+
+The teammate then runs, on their own machine:
+
+```bash
+gcloud auth application-default login
+gcloud auth application-default set-quota-project the-ai-edge-final-project
+gcloud storage cp gs://the-ai-edge-final-project-chapter2reel-samples/<chapter>.json samples/
+```
+
+Their Vertex calls bill to this project and count against the same cap.
 
 ### App settings
 

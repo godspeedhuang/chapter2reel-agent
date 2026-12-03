@@ -8,6 +8,11 @@ invoker_members = [
   # "user:teammate@example.com",
 ]
 
+# Teammates: Vertex access + read on the samples bucket (plain emails).
+teammates = [
+  # "teammate@example.com",
+]
+
 # Spending cap (defaults shown). Test with dry run first, then set false.
 budget_total_usd    = 200
 kill_switch_usd     = 150

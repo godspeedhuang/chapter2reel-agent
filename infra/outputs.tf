@@ -18,3 +18,8 @@ output "service_account" {
 output "service_url" {
   value = var.deploy_service ? google_cloud_run_v2_service.agent[0].uri : "(not deployed yet: set deploy_service = true)"
 }
+
+output "samples_bucket" {
+  description = "Upload the demo chapter here (README: Add a teammate)."
+  value       = "gs://${google_storage_bucket.samples.name}"
+}
