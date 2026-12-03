@@ -49,3 +49,10 @@ resource "google_storage_bucket_iam_member" "teammates_samples" {
   role   = "roles/storage.objectViewer"
   member = "user:${each.value}"
 }
+
+# The deployed app fetches the demo chapter from here (SAMPLES_GCS_URI).
+resource "google_storage_bucket_iam_member" "agent_samples" {
+  bucket = google_storage_bucket.samples.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.agent.email}"
+}

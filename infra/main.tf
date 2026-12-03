@@ -232,12 +232,16 @@ resource "google_cloud_run_v2_service" "agent" {
   depends_on = [
     google_project_iam_member.agent_vertex,
     google_storage_bucket_iam_member.agent_data,
+    google_storage_bucket_iam_member.agent_samples,
     google_secret_manager_secret_iam_member.agent_app,
   ]
 }
 
+# Owner (invoker_members) and every teammate may call the service. They open it
+# with `gcloud run services proxy`, which signs requests with their own Google
+# login; there is no public access (no allUsers).
 resource "google_cloud_run_v2_service_iam_member" "invokers" {
-  for_each = var.deploy_service ? toset(var.invoker_members) : toset([])
+  for_each = var.deploy_service ? setunion(var.invoker_members, [for e in var.teammates : "user:${e}"]) : toset([])
 
   name     = google_cloud_run_v2_service.agent[0].name
   location = var.region

@@ -20,7 +20,7 @@ flowchart LR
     end
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
-      MEDIA["Image + TTS<br/>us-central1"]
+      MEDIA["Image + TTS<br/>global"]
       QUOTA["Quota overrides<br/>vertex_quota_caps"]
     end
     subgraph GUARDS["Cost guards"]
@@ -38,16 +38,18 @@ flowchart LR
   REPO -- "source, scanned per commit" --> DEV
   DEV -- "ADC calls" --> TEXT
   DEV -- "ADC calls" --> MEDIA
-  DEV -- "docker push" --> AR
+  DEV -- "build-image.sh<br/>(Cloud Build, committed HEAD)" --> AR
   DEV -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
   AR -- "image" --> RUN
   RUN -- "runs as" --> SA
   SA -- "aiplatform.user" --> TEXT
   SA -- "aiplatform.user" --> MEDIA
+  SA -- "demo chapter<br/>(storage.objectViewer)" --> SAMPLES
   RUN -- "images, audio, state<br/>(storage.objectUser)" --> DATA
   DEV -- "upload chapter" --> SAMPLES
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> TEXT
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
+  TEAM -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
   TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
   QUOTA -. "caps requests" .-> MEDIA

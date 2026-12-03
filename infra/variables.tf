@@ -34,7 +34,7 @@ variable "max_instances" {
 }
 
 variable "invoker_members" {
-  description = "IAM members allowed to call the private service, e.g. [\"user:you@example.com\"]. Teammates go here too."
+  description = "IAM members allowed to call the private service, e.g. [\"user:you@example.com\"]. Everyone in var.teammates is added automatically."
   type        = list(string)
   default     = []
 }
@@ -124,11 +124,12 @@ variable "app_env" {
   description = "Plain (non-secret) environment variables for the app. Never put keys here."
   type        = map(string)
   default = {
-    MEDIA_BACKEND  = "vertex"
-    MEDIA_LOCATION = "us-central1"
-    TEXT_MODEL     = "gemini-3.5-flash"
-    IMAGE_MODEL    = "gemini-2.5-flash-image"
-    TTS_MODEL      = "gemini-2.5-flash-preview-tts"
+    MEDIA_BACKEND   = "vertex"
+    MEDIA_LOCATION  = "global"
+    TEXT_MODEL      = "gemini-3.5-flash-lite"
+    IMAGE_MODEL     = "gemini-3.1-flash-lite-image"
+    TTS_MODEL       = "gemini-2.5-flash-preview-tts"
+    SAMPLES_GCS_URI = "gs://the-ai-edge-final-project-chapter2reel-samples/forge-of-destiny-prologue.json"
   }
 }
 

@@ -11,7 +11,7 @@ AI with a service account, so the app needs **no API keys**.
 
 ## Architecture
 
-**Not applied yet:** nothing below exists in GCP until `terraform apply` runs.
+Applied on 2026-12-03 except Cloud Run (created once `deploy_service = true`).
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
 once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
@@ -43,7 +43,7 @@ flowchart LR
     end
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
-      MEDIA["Image + TTS<br/>us-central1"]
+      MEDIA["Image + TTS<br/>global"]
       QUOTA["Quota overrides<br/>vertex_quota_caps"]
     end
     subgraph GUARDS["Cost guards"]
@@ -61,16 +61,18 @@ flowchart LR
   REPO -- "source, scanned per commit" --> DEV
   DEV -- "ADC calls" --> TEXT
   DEV -- "ADC calls" --> MEDIA
-  DEV -- "docker push" --> AR
+  DEV -- "build-image.sh<br/>(Cloud Build, committed HEAD)" --> AR
   DEV -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
   AR -- "image" --> RUN
   RUN -- "runs as" --> SA
   SA -- "aiplatform.user" --> TEXT
   SA -- "aiplatform.user" --> MEDIA
+  SA -- "demo chapter<br/>(storage.objectViewer)" --> SAMPLES
   RUN -- "images, audio, state<br/>(storage.objectUser)" --> DATA
   DEV -- "upload chapter" --> SAMPLES
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> TEXT
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
+  TEAM -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
   TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
   QUOTA -. "caps requests" .-> MEDIA
@@ -131,12 +133,12 @@ it unlinked for weeks, or Google may delete the project's resources.
 | Resource | Notes |
 | --- | --- |
 | APIs: Vertex AI, Cloud Run, Artifact Registry, Cloud Build, Storage, IAM, Secret Manager, Billing Budgets, Cloud Billing, Cloud Functions, Eventarc, Pub/Sub, Cloud Quotas | enabling is free; left on at destroy |
-| Service account `chapter2reel-run` | `aiplatform.user` on the project, `storage.objectUser` on the data bucket only |
+| Service account `chapter2reel-run` | `aiplatform.user` on the project, `storage.objectUser` on the data bucket, `storage.objectViewer` on the samples bucket |
 | GCS bucket `<project>-chapter2reel-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
 | GCS bucket `<project>-chapter2reel-samples` | the demo chapter text. Private, versioned, no TTL, never force-deleted |
 | Teammate access (`teammates`) | per email: `aiplatform.user` and `serviceusage.serviceUsageConsumer` on the project, `storage.objectViewer` on the samples bucket only. Nothing on the data bucket |
 | Artifact Registry `chapter2reel` | keeps the 3 newest images |
-| Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private |
+| Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private: `run.invoker` only for `invoker_members` and `teammates` |
 | Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only, plus `serviceusage.serviceUsageConsumer` (Eventarc requires it for the trigger) |
 | Quota preferences | only the ones you list in `vertex_quota_caps` |
 
@@ -151,7 +153,6 @@ gcloud auth application-default login   # Terraform uses these credentials
 gcloud config set project the-ai-edge-final-project
 ```
 
-Docker Desktop is needed for option A in step 3.
 
 ## Steps
 
@@ -205,22 +206,12 @@ apply, publish the fake notification above, check the log, then set it back to
 ### 3. Build and push the image
 
 ```bash
-IMAGE=$(terraform output -raw image)       # ...-docker.pkg.dev/.../chapter2reel/agent:v1
+scripts/build-image.sh     # prints image_tag = "<short sha>"
 ```
 
-**Option A, local Docker** (Apple Silicon must build for amd64):
-
-```bash
-gcloud auth configure-docker us-central1-docker.pkg.dev
-docker build --platform linux/amd64 -t "$IMAGE" ..
-docker push "$IMAGE"
-```
-
-**Option B, Cloud Build** (no Docker needed):
-
-```bash
-gcloud builds submit .. --region us-central1 --tag "$IMAGE"
-```
+It builds the **committed HEAD** only (`git archive`, so uncommitted changes
+stay out) with Cloud Build as the `function-builder` service account, and pushes
+`.../chapter2reel/agent:<short sha>`. No Docker needed on the Mac.
 
 ### 4. (Only if you ever add a secret)
 
@@ -235,16 +226,33 @@ Terraform files or state.
 
 ### 5. Deploy Cloud Run
 
-Set `deploy_service = true` in `terraform.tfvars`, then:
+In `terraform.tfvars` set `deploy_service = true` and `image_tag` to the tag
+step 3 printed, then:
 
 ```bash
 terraform plan -out tfplan && terraform apply tfplan
-gcloud run services proxy chapter2reel --region us-central1 --port 3000
-# browse http://localhost:3000
 ```
 
-New version: build/push with a new tag, then `terraform apply -var image_tag=v2`
-(or change `image_tag` in tfvars).
+**Opening it (owner and teammates).** The service has no public access and no
+password: Cloud Run checks each request's Google identity against `run.invoker`,
+which goes to `invoker_members` and everyone in `teammates`. Each person runs:
+
+```bash
+gcloud auth login            # the Google account listed in terraform.tfvars
+gcloud run services proxy chapter2reel --region us-central1 --project the-ai-edge-final-project
+# browse http://localhost:8080
+```
+
+The proxy signs requests with that person's own login. Anyone else gets 403.
+
+Why not IAP sign-in in the browser: IAP on Cloud Run uses a Google-managed
+OAuth client that only admits users inside the organization; Gmail teammates
+need a custom OAuth client with an External consent screen, which can only be
+created in the console (the IAP OAuth Admin API was shut down on 2026-03-19).
+See <https://docs.cloud.google.com/iap/docs/custom-oauth-configuration> and
+<https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run>.
+
+New version: commit, run step 3 again, put the new tag in `image_tag`, apply.
 
 ### 6. Set the Vertex quota caps
 
@@ -298,10 +306,10 @@ Their Vertex calls bill to this project and count against the same cap.
 
 ### App settings
 
-Model names and backends are in `app_env` (see `variables.tf`). Terraform also
-sets `DATA_DIR=/mnt/data`, `GOOGLE_CLOUD_PROJECT`,
-`GOOGLE_CLOUD_LOCATION=global` (text) and `FFMPEG_PATH`. `MEDIA_LOCATION` is
-`us-central1` for images and TTS.
+Model names, backends and `SAMPLES_GCS_URI` are in `app_env` (see
+`variables.tf`; keep them in step with `../.env.example`). Terraform also sets
+`DATA_DIR=/mnt/data`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`
+and `FFMPEG_PATH`. `MEDIA_LOCATION` is `global` too.
 
 ## Turning it off
 
@@ -316,4 +324,4 @@ sets `DATA_DIR=/mnt/data`, `GOOGLE_CLOUD_PROJECT`,
   two instances writing one file would clash. Another reason for
   `max_instances = 1`.
 - State is local (`terraform.tfstate`, gitignored). Only one person should run
-  `apply`; teammates get access through `invoker_members`.
+  `apply`; teammates get access through `teammates`.
