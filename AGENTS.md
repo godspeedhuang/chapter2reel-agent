@@ -45,4 +45,5 @@ Project 2 of 15.071 The AI Edge (MIT, Fall 2026): an agent that turns a web-nove
 
 ## Git
 
-- Never commit `.env.local`, keys or `data/`. The owner commits.
+- Never commit `.env.local`, keys or `data/`.
+- Agents may commit on main and on feature branches, and may merge their own feature branches into main: small commits split by function, after `pnpm typecheck` passes. Check the staged diff for secrets first. Push only when the owner asks.
