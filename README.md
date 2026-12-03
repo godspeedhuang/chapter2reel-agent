@@ -76,15 +76,17 @@ Next.js server  /api/copilotkit
 4. **Asset-first consistency.** Characters get three-view reference sheets first. Each panel is generated with the sheets of the characters on screen, plus the previous panel unless the shot starts a new scene. Outfit changes are separate `states` drawn from the base sheet.
 5. **Fixed tools, no shell.** ffmpeg runs with arguments built from the storyboard. The agent never writes commands, so no sandbox is needed.
 
-### Cloud infrastructure
-
-Everything on GCP is Terraform in [`infra/`](infra/README.md): Cloud Run behind IAP (Google sign-in for the viewer Google Group), Vertex AI through ADC (no API keys), GCS buckets for data and the demo chapter, and the $200 budget with a kill switch that detaches billing at $150. Source: [`infra/architecture.mmd`](infra/architecture.mmd); how to apply, deploy and grant access: [`infra/README.md`](infra/README.md).
-
-![Infrastructure architecture](infra/architecture.svg)
-
 ### Data
 
 `data/projects/current/` holds `project.json` (chapter, characters, shots, gates, cost, log), `characters/`, `shots/`, `audio/`, `output/final-*.mp4` and `output/subtitles.srt`. Editing a character or a shot clears only what depends on it.
+
+## Cloud infrastructure
+
+The deployed app runs on GCP: Cloud Run behind IAP (Google sign-in for the viewer Google Group), Vertex AI through ADC (no API keys), GCS buckets for data and the demo chapter, and a $200 budget with a kill switch that detaches billing at $150. All of it is managed by Terraform in `infra/`.
+
+![Cloud architecture](infra/architecture.svg)
+
+Details, setup and access: [infra/README.md](infra/README.md) ([Architecture](infra/README.md#architecture), [Developer access](infra/README.md#developer-access-run-it-locally), [Viewer access](infra/README.md#viewer-access-browser-only)).
 
 ## Code map
 

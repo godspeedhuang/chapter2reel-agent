@@ -17,6 +17,9 @@ same commit:
 2. paste the same Mermaid into the README embed;
 3. re-render the SVG: `mmdc -i architecture.mmd -o architecture.svg -b white`.
 
+The root `README.md` embeds `architecture.svg` (no Mermaid copy), so step 3
+keeps it in sync with no extra edit.
+
 The diagram shows only what the Terraform declares, plus external actors drawn
 dashed (the Mac, the repo, Vertex models, the billing link).
 
