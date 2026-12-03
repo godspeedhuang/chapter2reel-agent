@@ -44,7 +44,7 @@ export function CostMeter() {
         </svg>
       </button>
 
-      {/* Native popover: light dismiss and Escape for free. Pinned above the sidebar input. The chat input wrapper sets pointer-events: none, hence pointer-events-auto. */}
+      {/* Native popover: light dismiss and Escape for free. Pinned above the chat input. The chat input wrapper sets pointer-events: none, hence pointer-events-auto. */}
       <div
         id="cost-meter"
         popover="auto"
