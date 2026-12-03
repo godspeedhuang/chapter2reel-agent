@@ -156,7 +156,7 @@ export async function recordGate(gate: GateId, approved: boolean, note?: string)
   return { gate, approved, note, next: computePlan(p).next_action };
 }
 
-export async function generateCharacterSheets(input: { ids?: string[] }) {
+export async function generateCharacterSheets(input: { ids?: string[]; note?: string }) {
   const p0 = await loadProject();
   if (!p0.gates.cost.approved) throw new Error("The cost is not approved yet. Write the storyboard, estimate the cost and ask the user first.");
   const todo = p0.characters.flatMap((c) =>
@@ -171,10 +171,10 @@ export async function generateCharacterSheets(input: { ids?: string[] }) {
     const refs = s.id !== "default" && base?.sheet ? [await asFile(base.sheet)] : [];
     const r = await generateReviewed({
       label: `${c.id}:${s.id}`,
-      build: (notes) => sheetPrompt(p, c, s, notes),
+      build: (notes) => sheetPrompt(p, c, s, notes) + (input.note ? `\nDirector's note: ${input.note}` : ""),
       refs,
       aspect: "16:9",
-      rubric: `${SHEET_RUBRIC}\nDescription: ${c.name}. ${c.appearance} ${s.change}`,
+      rubric: `${SHEET_RUBRIC}\nDescription: ${c.name}. ${c.appearance} ${s.change}${input.note ? ` Director's note: ${input.note}` : ""}`,
     });
     const rel = await writeProjectFile(`characters/${c.id}--${s.id}.${ext(r.file.mime)}`, r.file.data);
     await updateProject((p) => {

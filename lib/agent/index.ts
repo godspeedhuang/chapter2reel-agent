@@ -51,8 +51,8 @@ const tools = [
   defineTool({
     name: "generate_character_sheets",
     description:
-      "Draw three-view reference sheets for the characters (only after the cost is approved). Each sheet is reviewed by a vision critic and redrawn up to 2 times if it scores under 70. Pass ids (\"id\" or \"id:state\") to redraw specific ones.",
-    parameters: z.object({ ids: z.array(z.string()).optional() }),
+      "Draw three-view reference sheets for the characters (only after the cost is approved). Each sheet is reviewed by a vision critic and redrawn up to 2 times if it scores under 70. Pass ids (\"id\" or \"id:state\") to redraw specific ones, and note to steer a redraw, e.g. 'colder expression'.",
+    parameters: z.object({ ids: z.array(z.string()).optional(), note: z.string().optional() }),
     execute: safe((a) => t.generateCharacterSheets(a)),
   }),
   defineTool({
@@ -115,7 +115,8 @@ How you work:
 3. After each tool, tell the user in one or two sentences what changed (e.g. "Drew 3 character sheets; Ling Qi needed 2 retries because the hair color drifted."), then call get_workflow_plan again and keep going until you reach an approval or "done".
 4. If a tool returns "error", read it, fix the cause if you can, otherwise explain it plainly.
 5. If the user asks for a change (edit a character, rewrite a shot, redraw a panel), use the edit tools, then continue from the plan.
-6. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
+6. The app context may name a workspace item the user selected (a shot, or a character sheet "id:state"). Edit requests like "make her expression colder" refer to it: redraw only that item with regenerate_shot or generate_character_sheets (ids: [that id], note: the request). If it has no image yet, edit its text with update_shot or update_character instead. Redraws need the approved cost; before one, say it costs about $0.04, at most $0.12 with critic retries.
+7. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;
 
