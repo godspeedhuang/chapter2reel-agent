@@ -29,6 +29,12 @@ dashed (the Mac, the repo, Vertex models, the billing link).
 - `plan` is fine. Never `terraform apply` or `destroy` without the owner's yes.
 - Never commit `*.tfvars`, state or `.build/` (already gitignored).
 
+## IAP sign-in
+
+The IAP OAuth client (`chapter2reel-iap`) is made by hand and lives outside
+Terraform; its secret exists only in IAP settings. Never commit or print it.
+Setup and viewer management: README step 5 and "Viewer access".
+
 ## Cost guards
 
 The budget, the kill-switch function and the Vertex quota caps are the only

@@ -288,7 +288,7 @@ Who gets in, in Testing mode: a viewer must be **both** a test user (step 2)
 and a member of the `viewer_group` Google Group (IAP permission). Either one
 alone gets "access blocked" or 403.
 
-New version: commit, run step 3 again, put the new tag in `image_tag`, apply.
+New version: see "Deploy a new version" below.
 
 ### Developer access (run it locally)
 
@@ -300,16 +300,50 @@ against the same cap; their output stays in their own `data/`.
 
 ### Viewer access (browser only)
 
-Easiest: add them to the private Google Group set in `viewer_group`
-(groups.google.com > the group > Members; an invite must be accepted
-before it counts). IAP picks up group changes within
-minutes; no Terraform run. Keep the group private (members only, no open
-joining), and publish the consent screen (step 5) so the group alone decides.
-Or list single accounts in `viewers` and apply (while the consent screen is
-in Testing, each also has to be a test user). The viewer opens the
-`service_url`, signs in with that Google account, and uses the app. Nothing to
-install. Everyone shares one project state on the deployed app (one instance,
-one data bucket), so two viewers at once can overwrite each other's run.
+The viewer opens the `service_url`, signs in with Google, and uses the app.
+Nothing to install. Everyone shares one project state on the deployed app (one
+instance, one data bucket), so two viewers at once can overwrite each other's
+run.
+
+**Add or remove a viewer.** While the consent screen is in Testing there are
+two lists, and a viewer must be on both:
+
+1. The Google Group in `viewer_group` (groups.google.com > the group >
+   Members). An invite must be accepted before it counts. IAP picks up changes
+   within minutes; no Terraform run.
+2. Google Auth Platform > Audience > **Test users** (up to 100).
+
+To remove someone, take them off both. The group stays even if the app is ever
+published: publishing only drops the test-user list, and the group (IAP
+permission) is what keeps everyone else out. Keep the group private (members
+only, invited users only). Single accounts can also go in `viewers` (then
+apply), but the group is easier.
+
+### Deploy a new version
+
+1. Commit the app changes (the build only takes committed HEAD).
+2. `scripts/build-image.sh`, note the printed `image_tag`.
+3. Set `image_tag` in `terraform.tfvars`.
+4. `terraform plan -out tfplan`: expect 1 to change (the Cloud Run service),
+   nothing else.
+5. `terraform apply tfplan`. IAP, the OAuth client and access lists stay as
+   they are.
+
+### Troubleshooting
+
+- `next build` fails in Cloud Build with "Google Vertex project setting is
+  missing": the build stage needs `GOOGLE_CLOUD_PROJECT` because `lib/agent`
+  creates the Vertex client at load time. Fixed in the Dockerfile (commit
+  83a043b); no credentials are used during the build.
+- Gmail account gets "access blocked" at sign-in: it is not a test user, or IAP
+  still uses the Google-managed client (`gcloud iap settings get ...` shows no
+  `oauthSettings.clientId`). See step 5.
+- Signed in but 403 from IAP: the account is not in the viewer group (or the
+  invite is not accepted yet), and not the owner.
+- Kill-switch function create fails with a 403 from Eventarc: its service
+  account needs `serviceusage.serviceUsageConsumer` (already in `budget.tf`).
+  Its log line "Could not read billing info ... assuming billing is enabled" is
+  expected; the role cannot read billing info.
 
 ### 6. Set the Vertex quota caps
 
