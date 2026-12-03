@@ -25,7 +25,7 @@ export function AgentTools() {
   useHumanInTheLoop({
     name: "request_approval",
     description:
-      "Ask the user to approve a gate before continuing. gate is one of: characters, storyboard, cost. summary is 1-3 sentences on what they are approving.",
+      "Ask the user to approve a gate before continuing. gate is one of: characters, storyboard, cost. summary is 1-3 sentences on what they are approving. For cost, copy the dollar figures from the latest estimate_cost result; do not compute your own.",
     parameters: z.object({
       gate: z.enum(["characters", "storyboard", "cost"]),
       summary: z.string(),
