@@ -98,6 +98,16 @@ resource "google_project_iam_member" "kill_switch_event_receiver" {
   member  = "serviceAccount:${google_service_account.kill_switch.email}"
 }
 
+# Eventarc checks that the trigger's service account may use this project
+# (serviceusage.services.use) before it creates the Pub/Sub trigger. Without
+# this the function create fails with a 403. The role only lets it call APIs
+# that are already enabled; it cannot enable APIs.
+resource "google_project_iam_member" "kill_switch_service_usage" {
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:${google_service_account.kill_switch.email}"
+}
+
 # Builds the function's container (Cloud Build), instead of the broad default
 # compute account.
 resource "google_service_account" "function_builder" {
@@ -175,6 +185,7 @@ resource "google_cloudfunctions2_function" "kill_switch" {
   depends_on = [
     google_project_iam_member.function_builder,
     google_project_iam_member.kill_switch_event_receiver,
+    google_project_iam_member.kill_switch_service_usage,
   ]
 }
 

@@ -128,7 +128,7 @@ it unlinked for weeks, or Google may delete the project's resources.
 | GCS bucket `<project>-chapter2reel-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
 | Artifact Registry `chapter2reel` | keeps the 3 newest images |
 | Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private |
-| Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only |
+| Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only, plus `serviceusage.serviceUsageConsumer` (Eventarc requires it for the trigger) |
 | Quota preferences | only the ones you list in `vertex_quota_caps` |
 
 Idle cost is close to $0 (everything scales to zero; storage is cents).
