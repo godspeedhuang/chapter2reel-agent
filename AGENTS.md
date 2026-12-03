@@ -12,7 +12,7 @@ Project 2 of 15.071 The AI Edge (MIT, Fall 2026): an agent that turns a web-nove
 | `docs/project1-context.md` | Writing the story, the deck, or anything that cites Project 1 results |
 | `docs/arcreel-architecture.md` | Changing the workflow design (it borrows from ArcReel) |
 | `samples/README.md` | Recreating the gitignored demo chapter |
-| `infra/README.md` | Deploying or touching GCP resources |
+| `infra/README.md`, `infra/AGENTS.md` | Deploying or touching GCP resources; architecture diagram and its sync rules |
 
 ## Commands
 

@@ -1,4 +1,4 @@
-# infra/ — GCP setup for the Project 2 agent (Terraform)
+# infra/: GCP setup for the Project 2 agent (Terraform)
 
 Terraform for running the Chapter2Reel agent (the parent folder) on GCP
 project `the-ai-edge-final-project`. Text, images and TTS all go through Vertex
@@ -8,6 +8,74 @@ AI with a service account, so the app needs **no API keys**.
 > Terraform never changes billing. Upgrading the account is a step you do
 > yourself in the console, and only **after** the cap below is applied and
 > tested.
+
+## Architecture
+
+**Not applied yet:** nothing below exists in GCP until `terraform apply` runs.
+Dashed boxes are things Terraform does not create (the Mac, the repo, the
+Vertex models, the billing link); dotted arrows are optional or only active
+once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
+when `deploy_service = true`; the kill switch only logs while
+`kill_switch_dry_run = true`. Source: [`architecture.mmd`](architecture.mmd),
+rendered: [`architecture.svg`](architecture.svg). Keep both in sync with the
+`.tf` files (see [`AGENTS.md`](AGENTS.md)).
+
+```mermaid
+%% Source of truth for the infra diagram. Keep in sync with *.tf (see AGENTS.md).
+flowchart LR
+  subgraph LOCAL["Local dev (Mac)"]
+    DEV["Next.js app<br/>gcloud ADC"]
+    REPO["Git repo<br/>gitleaks hook + CI"]
+  end
+
+  subgraph GCP["GCP project: the-ai-edge-final-project"]
+    subgraph SERVING["Serving (us-central1)"]
+      AR[("Artifact Registry<br/>chapter2reel<br/>keeps 3 newest")]
+      RUN["Cloud Run chapter2reel<br/>private, 0 to 1 instance<br/>deploy_service flag"]
+      SA["SA chapter2reel-run"]
+    end
+    subgraph STORAGE["Storage"]
+      DATA[("GCS data bucket<br/>/mnt/data, 60-day TTL")]
+      SM[("Secret Manager<br/>empty by default")]
+    end
+    subgraph AI["Vertex AI (external models)"]
+      TEXT["Gemini text<br/>global"]
+      MEDIA["Image + TTS<br/>us-central1"]
+      QUOTA["Quota overrides<br/>vertex_quota_caps"]
+    end
+    subgraph GUARDS["Cost guards"]
+      TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
+      FN["Function budget-kill-switch<br/>detach at $150<br/>DRY_RUN flag"]
+      SRC[("GCS function source")]
+    end
+  end
+
+  subgraph BILLING["Billing account"]
+    BUDGET["Budget $200<br/>emails at 50/100/150/200"]
+    BA["Billing link"]
+  end
+
+  REPO -- "source, scanned per commit" --> DEV
+  DEV -- "ADC calls" --> TEXT
+  DEV -- "ADC calls" --> MEDIA
+  DEV -- "docker push" --> AR
+  DEV -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
+  AR -- "image" --> RUN
+  RUN -- "runs as" --> SA
+  SA -- "aiplatform.user" --> TEXT
+  SA -- "aiplatform.user" --> MEDIA
+  RUN -- "images, audio, state<br/>(storage.objectUser)" --> DATA
+  SM -. "secret env (opt.)" .-> RUN
+  QUOTA -. "caps requests" .-> MEDIA
+  QUOTA -. "caps requests" .-> TEXT
+  BUDGET -- "cost updates" --> TOPIC
+  TOPIC -- "trigger" --> FN
+  SRC -- "code zip" --> FN
+  FN -- "detach billing<br/>(billing.projectManager)" --> BA
+
+  classDef ext stroke-dasharray: 5 5
+  class TEXT,MEDIA,DEV,REPO,BA ext
+```
 
 ## How the $200 cap works
 
@@ -78,7 +146,7 @@ Docker Desktop is needed for option A in step 3.
 
 ## Steps
 
-All commands run from this folder (`Project 1/agent/infra`).
+All commands run from this folder (`chapter2reel-agent/infra`).
 
 ### 1. Fill in variables
 
