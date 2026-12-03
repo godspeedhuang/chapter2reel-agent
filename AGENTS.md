@@ -11,6 +11,7 @@ Project 2 of 15.071 The AI Edge (MIT, Fall 2026): an agent that turns a web-nove
 | `docs/course-brief.md` | Deciding scope, evaluation or deliverables (deck, video, README) |
 | `docs/project1-context.md` | Writing the story, the deck, or anything that cites Project 1 results |
 | `docs/arcreel-architecture.md` | Changing the workflow design (it borrows from ArcReel) |
+| `DESIGN.md` | Building or restyling any UI (colors, chat components, status display) |
 | `samples/README.md` | Recreating the gitignored demo chapter |
 | `infra/README.md`, `infra/AGENTS.md` | Deploying or touching GCP resources; architecture diagram and its sync rules |
 
