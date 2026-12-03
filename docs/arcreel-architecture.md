@@ -1,244 +1,245 @@
-# ArcReel 架構拆解
+# ArcReel architecture breakdown
 
-> 2026-12-02 調研。來源是 ArcReel 原始碼（GitHub `ArcReel/ArcReel` main，commit `61960f9`，2026-12-02）和 repo 內的文件站原始檔 `website/docs/`（就是 docs.arc-reel.com 的內容）。
-> Context7 這次沒用上：雲端環境連不到 context7.com，所以改成直接讀原始碼和 ADR，這比文件更準。
-> 授權是 AGPL-3.0。可以讀、可以學架構，不要直接複製程式碼進我們的 repo。
+> Researched 2026-12-02. Sources: the ArcReel source code (GitHub `ArcReel/ArcReel` main, commit `61960f9`, 2026-12-02) and the docs-site sources in the repo under `website/docs/` (the content of docs.arc-reel.com).
+> Context7 was not used: the cloud environment could not reach context7.com, so we read the source code and ADRs directly, which is more accurate than the docs anyway.
+> License: AGPL-3.0. We can read it and learn from the architecture, but must not copy its code into our repo.
+> Note added later: section 9 was written when we planned to use deepagents. The MVP uses a CopilotKit `BuiltInAgent` in Next.js instead (see `README.md`); the design ideas carried over unchanged.
 
 ## TL;DR
 
-1. **ArcReel 已經拿掉「orchestrator 加 5 個 subagent」的架構。** 部落格和舊版 README 寫的是 5 個編排型 subagent（分析角色、切旁白、正規化劇本、寫分集腳本、生成資產）。[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md) 把它們全撤了，理由是這些 subagent 「只是服務端工具的薄殼，增加延遲與上下文損耗」。
-2. **現在的架構是：一個主 agent，加上 67 個 MCP 工具，加上一個寫在程式碼裡的工作流狀態機（`get_workflow_plan`），加上 Skills，加上 2 個唯讀審圖／審片 subagent。**
-3. **流程控制不交給 LLM 判斷。** 「下一步做什麼」由 Python 程式根據專案檔案狀態算出 `next_action`，agent 的主迴圈是：問計畫 → 照 `next_action` 呼叫工具 → 給使用者看摘要 → 使用者確認 → 再問計畫。
-4. **subagent 只在兩種情況用：** 隔離大量圖片（審圖、審片），以及讀長篇原文。不拿來包裝流程步驟。
-5. **對我們的啟示：** 前一份報告建議的「orchestrator 加 4 個 subagent（角色／劇本／美術／配音）」應該改掉。改成主 agent 加工具，再加一個 `get_workflow_plan` 狀態機工具，subagent 只留 `novel-reader` 和 `review-images`。這個架構更好 demo，也更好在報告裡解釋。
+1. **ArcReel has dropped the "orchestrator plus 5 subagents" architecture.** The blog and the old README describe 5 orchestration subagents (character analysis, narration splitting, script normalization, episode script writing, asset generation). [ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md) removed all of them, because these subagents were "only thin shells around server-side tools, adding latency and context loss".
+2. **The current architecture is one main agent, plus 67 MCP tools, plus a workflow state machine written in code (`get_workflow_plan`), plus Skills, plus 2 read-only subagents that review images and footage.**
+3. **Flow control is not left to the LLM.** Python code computes "what to do next" (`next_action`) from the project files. The agent's main loop is: ask for the plan → call the tool `next_action` names → show the user a summary → the user confirms → ask for the plan again.
+4. **Subagents are used in only two cases:** isolating large numbers of images (image and footage review) and reading long source text. They do not wrap workflow steps.
+5. **What this means for us:** the earlier report's suggestion of "an orchestrator plus 4 subagents (characters, script, art, voice)" should change. Use a main agent with tools, plus a `get_workflow_plan` state-machine tool, and keep only the `novel-reader` and `review-images` subagents. This architecture is easier to demo and easier to explain in the report.
 
 ---
 
-## 1. 系統分層
+## 1. System layers
 
 ```
-創作者 ──► React 工作台 ──► FastAPI（REST + SSE）──► 內嵌 Agent Runtime（Claude Agent SDK）
-外部 Agent ──► 遠端 MCP（/mcp）─────────────────────┐        │
+Creator ──► React workspace ──► FastAPI (REST + SSE) ──► embedded agent runtime (Claude Agent SDK)
+External agent ──► remote MCP (/mcp) ───────────────┐        │
                                                     ▼        ▼
-                                           Agent 工具宣告（server/agent_toolset，單一來源）
+                                  Agent tool declarations (server/agent_toolset, single source)
                                                     │
                                                     ▼
-                                    應用服務 ──► 核心庫 lib/（專案、產物、計費）
+                               Application services ──► core library lib/ (projects, artifacts, billing)
                                         │                 │
                                         ▼                 ▼
-                                    生成佇列 ──► 供應商呼叫通道（文字／圖片／影片／音訊）
+                              Generation queue ──► provider call channels (text / image / video / audio)
                                         │
                                         ▼
-                         SQLite／PostgreSQL ＋ 專案目錄（project.json、scripts/、媒體檔）
+                         SQLite / PostgreSQL + project folder (project.json, scripts/, media files)
 ```
 
-| 層 | 技術 | 職責 |
+| Layer | Technology | Responsibility |
 | --- | --- | --- |
-| `frontend/` | React 19 SPA | 工作台、側邊 Agent Copilot、工作流面板、畫布 |
-| `server/` | FastAPI、Claude Agent SDK | HTTP／SSE、內嵌 agent、遠端 MCP、用例編排 |
-| `lib/` | Python、SQLAlchemy async、Alembic | 領域規則：專案、產物版本、生成佇列、計費、供應商抽象、FFmpeg 成片、剪映草稿 |
-| `agent_runtime_profile/` | `CLAUDE.*.md`、`.claude/skills/`、`.claude/agents/` | agent 的「人格」和方法論，跟程式碼分開維護 |
+| `frontend/` | React 19 SPA | Workspace, side Agent Copilot, workflow panel, canvas |
+| `server/` | FastAPI, Claude Agent SDK | HTTP / SSE, embedded agent, remote MCP, use-case orchestration |
+| `lib/` | Python, SQLAlchemy async, Alembic | Domain rules: projects, artifact versions, generation queue, billing, provider abstraction, FFmpeg final cut, Jianying (CapCut) drafts |
+| `agent_runtime_profile/` | `CLAUDE.*.md`, `.claude/skills/`, `.claude/agents/` | The agent's "persona" and methods, maintained separately from the code |
 
-依賴方向是單向的：`server/` 依賴 `lib/`，反過來不行，並用 import-linter 檢查。
+Dependencies point one way: `server/` depends on `lib/`, never the reverse, enforced with import-linter.
 
-## 2. Agent 的四層 Harness（核心設計）
+## 2. The agent's four-layer harness (the core design)
 
-這是 ArcReel 最值得學的地方，出自 ADR 0134。
+This is the part of ArcReel most worth learning from; it comes from ADR 0134.
 
-| 層 | 放在哪 | 負責什麼 |
+| Layer | Where | Responsible for |
 | --- | --- | --- |
-| **L1 工具集（MCP）** | `server/agent_toolset/` | 能力邊界、強型別參數、交易鎖和版本檢查、**會自我解釋的結構化錯誤**（`problem.code` 加 `problem.action`）。不放流程教學。 |
-| **L2 製作計畫（狀態機）** | `lib/workflow/` → 工具 `get_workflow_plan` | 權威的專案狀態、每個操作能不能做（`status.operations`）、結構化的 `next_action` 和 `next_alternatives`。 |
-| **L3 Skills** | `agent_runtime_profile/.claude/skills/` | 創作方法、跨工具的編排食譜、審圖 rubric。漸進揭露，需要時才讀 reference。 |
-| **L4 宿主外殼** | `CLAUDE.drama.md` 等 | 很薄的 system prompt：模式身分、路徑規則、沙箱規則、什麼時候派 subagent。 |
+| **L1 Toolset (MCP)** | `server/agent_toolset/` | Capability boundaries, strongly typed parameters, transaction locks and version checks, **structured errors that explain themselves** (`problem.code` plus `problem.action`). No workflow teaching here. |
+| **L2 Production plan (state machine)** | `lib/workflow/` → tool `get_workflow_plan` | Authoritative project state, whether each operation is allowed (`status.operations`), a structured `next_action` and `next_alternatives`. |
+| **L3 Skills** | `agent_runtime_profile/.claude/skills/` | Creative methods, cross-tool recipes, image-review rubrics. Progressive disclosure: references are read only when needed. |
+| **L4 Host shell** | `CLAUDE.drama.md` and similar | A very thin system prompt: mode identity, path rules, sandbox rules, when to dispatch a subagent. |
 
-### 2.1 工具（67 個）
+### 2.1 Tools (67)
 
-工具按領域分組，內嵌 agent 和外部 MCP 共用同一份宣告（[ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)）。主要幾組：
+Tools are grouped by domain. The embedded agent and external MCP clients share one declaration ([ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)). The main groups:
 
-- **計畫**：`get_workflow_plan`、`get_project_cost`、`get_model_capabilities`
-- **原文和分集**：`upload_source`、`plan_episodes`、`reset_episode_planning`、`manage_episode`
-- **劇本**：`generate_script_plan` → `patch_script_plan` → `confirm_script_review` → `generate_episode_script` → `patch_episode_script`
-- **資產**：`generate_assets`、`get_asset_sheet_status`、`edit_images`、`list_character_derivatives`、`apply_global_assets`
-- **分鏡**：`generate_storyboards`、`generate_grid`、`split_grids`、`manage_end_frame`、`get_prompt_preview`
-- **影片和音訊**：`generate_videos`、`generate_narration_audio`、`generate_character_voice_sample`、`confirm_character_voice_sample`
-- **審閱（唯讀）**：`inspect_images`、`inspect_video_units`
-- **剪輯和輸出**：`manage_timeline`、`edit_timeline`、`render_final_cut`、`export_jianying_draft`
-- **版本**：`list_resource_versions`、`restore_resource_version`（9 種資源都能回滾）
+- **Plan:** `get_workflow_plan`, `get_project_cost`, `get_model_capabilities`
+- **Source and episodes:** `upload_source`, `plan_episodes`, `reset_episode_planning`, `manage_episode`
+- **Script:** `generate_script_plan` → `patch_script_plan` → `confirm_script_review` → `generate_episode_script` → `patch_episode_script`
+- **Assets:** `generate_assets`, `get_asset_sheet_status`, `edit_images`, `list_character_derivatives`, `apply_global_assets`
+- **Storyboard:** `generate_storyboards`, `generate_grid`, `split_grids`, `manage_end_frame`, `get_prompt_preview`
+- **Video and audio:** `generate_videos`, `generate_narration_audio`, `generate_character_voice_sample`, `confirm_character_voice_sample`
+- **Review (read-only):** `inspect_images`, `inspect_video_units`
+- **Editing and output:** `manage_timeline`, `edit_timeline`, `render_final_cut`, `export_jianying_draft`
+- **Versions:** `list_resource_versions`, `restore_resource_version` (all 9 resource types can be rolled back)
 
-工具合併有 4 條硬規則：長任務和短任務不合併；跨專案和專案內的工具不合併；唯讀審閱工具和寫入工具不合併；遷移策略不同的工具不合併。
+Four hard rules for merging tools: never merge long and short tasks; never merge cross-project and in-project tools; never merge read-only review tools with write tools; never merge tools with different migration strategies.
 
-### 2.2 工作流狀態機（`get_workflow_plan`）
+### 2.2 The workflow state machine (`get_workflow_plan`)
 
-`lib/workflow/workflow_state.py` 定義的 `next_action` 類型，就是整條流程：
+The `next_action` types defined in `lib/workflow/workflow_state.py` are the whole pipeline:
 
 ```
-collect_project_input      確認模式、上傳原文
- → plan_episodes            服務端分批切集（agent 不把整本小說讀進主 context）
- → prepare_script_plan      產生結構化劇本草稿和 new_assets（新角色／場景／道具）
- → confirm_script_plan      ★ 使用者確認劇本和新資產
- → generate_script / author_prompts   補每個鏡頭的視覺 prompt
- → generate_asset_sheets    生成角色三視圖、場景、道具圖 → ★ 審圖 → ★ 使用者確認
- → generate_storyboards     生成分鏡圖（或 generate_grid 多宮格）→ ★ 審圖 → ★ 使用者確認
- → generate_videos          ★ 整批准入評估和費用確認後才送出
- → create_edit_timeline     補 TTS 旁白、建時間軸、成片或匯出剪映草稿
-（例外分支：repair_video_units、wait_for_task、reset_episode_planning）
+collect_project_input      confirm the mode, upload the source text
+ → plan_episodes            the server splits episodes in batches (the agent never reads the whole novel into its main context)
+ → prepare_script_plan      produce a structured script draft and new_assets (new characters / scenes / props)
+ → confirm_script_plan      ★ the user confirms the script and the new assets
+ → generate_script / author_prompts   fill in each shot's visual prompt
+ → generate_asset_sheets    character three-view sheets, scene and prop images → ★ image review → ★ user confirms
+ → generate_storyboards     storyboard images (or generate_grid multi-panel) → ★ image review → ★ user confirms
+ → generate_videos          ★ submitted only after a batch admission check and a cost confirmation
+ → create_edit_timeline     add TTS narration, build the timeline, render or export a Jianying draft
+(exception branches: repair_video_units, wait_for_task, reset_episode_planning)
 ```
 
-agent 主迴圈寫在 `video-workflow/SKILL.md`：
+The agent's main loop is written in `video-workflow/SKILL.md`:
 
-> 查計畫 → 照 `next_action`（或使用者點名、且 `status.operations` 准入的操作）呼叫工具 → 展示摘要和審核結論 → 使用者確認後重新查計畫。
+> Check the plan → call the tool for `next_action` (or an operation the user names that `status.operations` allows) → show the summary and review findings → after the user confirms, check the plan again.
 
-重點是：**流程順序、准入條件、什麼算完成，全都寫在 Python 裡**，LLM 只負責執行和溝通。所以不會跳步，也不會在錯的時機花錢。
+The point: **the workflow order, the admission conditions and what counts as done are all in Python.** The LLM only executes and communicates, so it cannot skip steps or spend money at the wrong time.
 
-### 2.3 Subagent：只剩兩個唯讀的
+### 2.3 Subagents: only two read-only ones remain
 
-- `review-images`：只能用 `inspect_images`、`Read`、`Glob`、`Grep`，由執行期的 `AgentAccessPolicy` hook 在程式碼層強制白名單。它會讀審圖 rubric（`generate-assets/references/image-review.md`），回傳純文字報告。
-- `review-footage`：審影片，同樣唯讀。
-- 用途有兩個：(1) 把幾十張 base64 圖片隔離在子 context，不塞爆主 agent；(2) 物理上杜絕審圖時誤觸發付費生成。
-- 審圖的分組：同類型、每組最多 20 張，**平行派發**。
-- 另外，主 agent 遇到「長原文細讀、跨集整理」時，會派一般用途 subagent，只傳檔案路徑和交付要求，只收回精簡摘要。
+- `review-images`: may only use `inspect_images`, `Read`, `Glob`, `Grep`, enforced in code by a runtime `AgentAccessPolicy` hook. It reads the image-review rubric (`generate-assets/references/image-review.md`) and returns a plain-text report.
+- `review-footage`: reviews video, also read-only.
+- Two purposes: (1) keep dozens of base64 images in a child context so they don't flood the main agent; (2) make it physically impossible for a review to trigger paid generation by mistake.
+- Review batches: same type, at most 20 images per batch, **dispatched in parallel**.
+- Separately, when the main agent needs to read long source text closely or consolidate across episodes, it dispatches a general-purpose subagent with only file paths and the deliverable, and gets back only a compact summary.
 
-## 3. 資料模型
+## 3. Data model
 
-### 3.1 專案目錄
+### 3.1 Project folder
 
 ```
 projects/{name}/
-  project.json                      專案設定、角色／場景／道具登記、分集清單
-  source/                           原文
-  drafts/episode_{N}/script_plan_*.json   劇本草稿（確認前）
-  scripts/episode_{N}.json          正式劇本（確認後）
-  characters/ scenes/ props/ products/    資產圖（含衍生）
-  storyboards/ grids/               分鏡圖、多宮格聯合圖
+  project.json                      project settings, character / scene / prop registry, episode list
+  source/                           source text
+  drafts/episode_{N}/script_plan_*.json   script drafts (before confirmation)
+  scripts/episode_{N}.json          final scripts (after confirmation)
+  characters/ scenes/ props/ products/    asset images (including derivatives)
+  storyboards/ grids/               storyboard images, multi-panel composite images
   videos/ reference_videos/ audio/ output/
-  versions/history.sqlite3          所有產物的版本歷史
+  versions/history.sqlite3          version history of every artifact
 ```
 
-### 3.2 兩個鎖死的模式
+### 3.2 Two locked modes
 
-建立專案時就選定，之後不能改：
+Chosen when the project is created and fixed afterwards:
 
-- `content_mode`：`narration`（旁白解說）、`drama`（劇情演繹）、`ad`（廣告）
-- `generation_mode`：`storyboard`（分鏡圖生影片：先出圖，再當首幀生影片）、`reference_video`（參考生影片：直接把資產圖當 reference 生影片）
+- `content_mode`: `narration` (narrated commentary), `drama` (dramatized), `ad` (advertising)
+- `generation_mode`: `storyboard` (storyboard image to video: generate the image first, then use it as the first frame of the video), `reference_video` (reference to video: generate video directly with the asset images as references)
 
-劇本主結構跟著模式走：旁白是 `segments[]`，劇情是 `scenes[]`，參考生影片是 `video_units[]`。
+The script's main structure follows the mode: narration uses `segments[]`, drama uses `scenes[]`, reference video uses `video_units[]`.
 
-### 3.3 資產引用語法
+### 3.3 Asset reference syntax
 
-劇本和 prompt 裡用 `@[角色名]` 引用登記過的資產，衍生形態寫成 `@[角色名/衍生名]`（例如 `@[張三/戰損]`）。外貌細節不寫在每個鏡頭裡，全部沿用資產圖。
+Scripts and prompts reference registered assets with `@[character name]`, and derived forms with `@[character name/derivative name]` (for example `@[Zhang San/battle-damaged]`). Appearance details are not written into each shot; they all come from the asset images.
 
-### 3.4 產物版本與「時效」
+### 3.4 Artifact versions and staleness
 
-每個產物都會登記它是根據哪些輸入生成的。輸入一改，產物就標成 `stale`，但預設會沿用、不自動重生，要使用者點名才重做。這讓「改了一個角色」的影響範圍很清楚。
+Each artifact records which inputs it was generated from. When an input changes, the artifact is marked `stale`, but by default it is kept and not regenerated automatically; it is redone only when the user asks. This keeps the impact of "I changed one character" clear.
 
-## 4. 角色一致性怎麼做
+## 4. How character consistency works
 
-1. **三視圖資產圖**：角色固定生成橫版 16:9、純白背景的三視圖（正面、90 度側面、背面），三格要一致。場景是單張全景，道具是淺灰背景單張。
-2. **敘事式 description**：資產描述寫成連貫段落，不堆關鍵字。最終 prompt（版面、防崩壞、反向提示詞）由服務端統一拼裝，生成前可以用 `get_prompt_preview` 看逐字 prompt。
-3. **角色衍生（本體／衍生）**：例如「張三」和「張三/戰損」。衍生的 description 只寫相對本體的變化，本體圖成功後才生成衍生，並以本體為基礎。這跟 FilmWorld 的「狀態 ID」是同一個概念。
-4. **參考圖自動裝配順序**：商品參考 → 角色、場景、道具資產圖 → **上一張分鏡圖**。prompt 裡的 `@[名稱]` 會被替換成「圖 N」。設 `segment_break=true` 可以斷開上一張分鏡的參考（例如換場時）。
-5. **先查參考圖上限**：生成前用 `get_model_capabilities` 查圖片模型的 `max_reference_images`，超過就減少出場資產、斷開上一張分鏡，或換模型。
-6. **多宮格模式**（`grid_storyboard`）：一次生成一張多格聯合圖再切開，同一張圖內的角色自然一致。分兩段做：聯合圖先給使用者審，同意後才 `split_grids`。
-7. **編輯和重生分開**：小修（髮色、手部畸形、雜物）用 `edit_images`；推翻構圖則先改 description 或 `image_prompt`，再重生。
-8. **跨專案資產庫**：角色可以存進本地全域資產庫，給下一個專案重用。
+1. **Three-view asset sheets:** characters always get a landscape 16:9 three-view sheet on a pure white background (front, 90-degree side, back), consistent across the three panels. Scenes are a single panorama; props a single image on a light gray background.
+2. **Narrative descriptions:** asset descriptions are coherent paragraphs, not keyword piles. The server assembles the final prompt (layout, anti-distortion, negative prompts) in one place, and `get_prompt_preview` shows the exact prompt before generation.
+3. **Character derivatives (base / derivative):** for example "Zhang San" and "Zhang San/battle-damaged". A derivative's description only states what changes relative to the base; derivatives are generated only after the base image succeeds, starting from the base. This is the same idea as FilmWorld's "state IDs".
+4. **Automatic reference-image order:** product references → character, scene and prop asset images → **the previous storyboard image**. `@[name]` in the prompt is replaced with "image N". Setting `segment_break=true` drops the previous storyboard as a reference (for example at a scene change).
+5. **Check the reference-image limit first:** before generating, `get_model_capabilities` returns the image model's `max_reference_images`; if exceeded, use fewer assets on screen, drop the previous storyboard, or switch models.
+6. **Multi-panel mode** (`grid_storyboard`): generate one composite image with several panels and then split it, so characters within one image are naturally consistent. Done in two stages: the user reviews the composite first, and `split_grids` runs only after approval.
+7. **Editing and regenerating are separate:** small fixes (hair color, malformed hands, clutter) use `edit_images`; changing the composition means editing the description or `image_prompt` first and then regenerating.
+8. **Cross-project asset library:** characters can be saved to a local global asset library and reused in the next project.
 
-## 5. 配音
+## 5. Voice
 
-- 旁白：專案層設定 TTS 供應商、`narration_voice`、`narration_speed`，用 `generate_narration_audio` 逐條合成，寫回劇本的 `generated_assets.narration_audio`。配音不擋影片生成，兩條線平行。
-- 角色聲音：**嚴格兩步**。第一步 `generate_character_voice_sample` 產生候選（付費，不寫入專案）；使用者在網頁試聽後，第二步 `confirm_character_voice_sample` 才正式存成角色的參考音訊。開啟 `character_voice_binding="reference_audio"` 後，影片生成會帶入角色聲音。
-- 音訊試聽被刻意留在 Web UI，不給 agent（agent 聽不到）。
+- Narration: the project sets the TTS provider, `narration_voice` and `narration_speed`; `generate_narration_audio` synthesizes line by line and writes the result back to the script's `generated_assets.narration_audio`. Voice does not block video generation; the two run in parallel.
+- Character voices: **strictly two steps.** Step one, `generate_character_voice_sample`, produces candidates (paid, not written to the project). After the user listens in the web UI, step two, `confirm_character_voice_sample`, saves the chosen one as the character's reference audio. With `character_voice_binding="reference_audio"`, video generation uses the character's voice.
+- Listening is deliberately left to the web UI, not the agent (the agent cannot hear).
 
-## 6. Human-in-the-loop 與花費控制
+## 6. Human-in-the-loop and spending control
 
-產品原則（`PRODUCT.md`）寫明了：「審核優先於自動」、「代價先於執行」。
+The product principles (`PRODUCT.md`) state: "review before automation" and "cost before execution".
 
-| 確認點 | 怎麼做 |
+| Checkpoint | How |
 | --- | --- |
-| 分集結果 | 每批展示每集標題、鉤子、首尾原文 |
-| 劇本草稿 + 新資產 | `confirm_script_review` 前必須明確確認 |
-| 資產圖、分鏡圖 | `review-images` 先審，結論交給使用者，用 `AskUserQuestion`（multiSelect）一次勾選要重做的項目 |
-| 影片生成 | 整批准入評估，結果分成放行、待確認、受阻三種；待確認時展示每個單元的時長檔位和費用 |
-| 角色聲音 | 兩步確認 |
-| 破壞性操作 | 先 `dry_run` 預覽影響，刪除只進回收站 |
+| Episode split | Each batch shows every episode's title, hook, and first and last lines of source text |
+| Script draft + new assets | Must be explicitly confirmed before `confirm_script_review` |
+| Asset images, storyboard images | `review-images` reviews first, the findings go to the user, who ticks everything to redo at once with `AskUserQuestion` (multiSelect) |
+| Video generation | Batch admission check, with results split into allowed, needs confirmation and blocked; for "needs confirmation", each unit's duration tier and cost is shown |
+| Character voices | Two-step confirmation |
+| Destructive operations | `dry_run` previews the impact first; deletions only go to a recycle bin |
 
-使用者可以授權「全自主」，跳過逐批審閱。
+The user can grant "fully autonomous" mode and skip per-batch review.
 
-## 7. 生成佇列、供應商、計費
+## 7. Generation queue, providers, billing
 
-- **生成佇列**（`lib/generation/`）：任務持久化到資料庫，按供應商分別限制圖片、影片、音訊的併發，文字任務最多同時 16 條。單一鏡頭失敗不影響同批其他鏡頭，每個 ID 都分開回報 `succeeded`／`failed`／`blocked`／`skipped`。
-- **斷線續跑**：影片任務記下供應商任務號，服務重啟後自動續查，避免重複扣費。
-- **供應商抽象**：能力（capabilities）、設定、呼叫通道分層。內建了 Gemini（Nano Banana）、Seedream、GPT Image、Veo、Seedance、Kling、Sora、Vidu、Grok 等，也能自訂端點。
-- **ComfyUI**：用 `comfyui` 協定接入。匯入「Export (API)」格式的 workflow JSON 後，ArcReel 會自動推斷哪個節點收 prompt、哪個收參考圖、哪個輸出成品，讓使用者確認綁定。這跟前一份報告的建議一樣：ComfyUI 是固定模板的後端，不讓 agent 即時拼節點。
-- **計費**：每次呼叫依模型目錄的價目表記帳，前端可看預估和實際花費。
+- **Generation queue** (`lib/generation/`): tasks persist to the database; image, video and audio concurrency is limited per provider, with at most 16 text tasks at once. One failed shot does not affect the rest of the batch; each ID reports `succeeded` / `failed` / `blocked` / `skipped` separately.
+- **Resume after disconnects:** video tasks record the provider's task ID, and after a restart the server resumes polling, avoiding double charges.
+- **Provider abstraction:** capabilities, configuration and call channels are separate layers. Built in: Gemini (Nano Banana), Seedream, GPT Image, Veo, Seedance, Kling, Sora, Vidu, Grok and others, plus custom endpoints.
+- **ComfyUI:** connected through a `comfyui` protocol. After importing a workflow JSON in "Export (API)" format, ArcReel infers which node takes the prompt, which takes reference images and which outputs the result, and asks the user to confirm the bindings. This matches the earlier report's advice: ComfyUI is a fixed-template backend; the agent does not assemble nodes on the fly.
+- **Billing:** every call is charged against the model catalog's price list, and the frontend shows estimated and actual spend.
 
-## 8. 前端（可以直接對照 CopilotKit）
+## 8. Frontend (maps directly onto CopilotKit)
 
-`frontend/src/components/` 裡跟我們最相關的：
+The parts of `frontend/src/components/` most relevant to us:
 
-| 資料夾 | 內容 | 對應到我們 |
+| Folder | Contents | Our equivalent |
 | --- | --- | --- |
-| `copilot/` | `AgentCopilot`、`AgentComposer`、`AgentQuestionnaire`（agent 問選擇題）、`TodoProgress`（agent 的待辦清單）、`ContextUsageIndicator`、`SlashCommandMenu` | CopilotKit 側邊欄、`useCopilotAction` 的 HITL 渲染 |
-| `workflow/` | `WorkflowPanel`、`StepListRow`、`StepActButton`、`BatchAdmissionSummary`（批次費用確認）、`ProblemList`、`StaleArtifacts` | 階段式工作區的步驟清單 |
-| `canvas/` | 分集頁、分鏡（`grid`）、時間軸（`timeline`）、`lorebook`（設定集）、原文審閱 | 角色卡、分鏡時間軸、預覽 |
+| `copilot/` | `AgentCopilot`, `AgentComposer`, `AgentQuestionnaire` (the agent asks multiple-choice questions), `TodoProgress` (the agent's to-do list), `ContextUsageIndicator`, `SlashCommandMenu` | CopilotKit sidebar, HITL rendering with `useCopilotAction` |
+| `workflow/` | `WorkflowPanel`, `StepListRow`, `StepActButton`, `BatchAdmissionSummary` (batch cost confirmation), `ProblemList`, `StaleArtifacts` | The step list of the staged workspace |
+| `canvas/` | Episode pages, storyboard (`grid`), timeline (`timeline`), `lorebook` (setting bible), source review | Character cards, storyboard timeline, preview |
 
-前端和後端用兩條 SSE：一條串流 agent 對話，一條推送「專案變更了，請重新讀取」。所有狀態以服務端判定為準，前端不自己用「檔案存不存在」推論。
+Frontend and backend use two SSE streams: one streams the agent conversation, the other pushes "the project changed, reload it". All state is decided on the server; the frontend never infers it from whether a file exists.
 
 ---
 
-## 9. 對我們（deepagents + Next.js + CopilotKit）的建議架構
+## 9. Suggested architecture for us (deepagents + Next.js + CopilotKit)
 
-### 9.1 修正前一份報告的建議
+### 9.1 Correcting the earlier report
 
-前一份報告寫「Orchestrator + 4 個 subagent（角色、劇本、美術、配音）」。看完 ArcReel 的 ADR 後，建議改成下面這樣：
+The earlier report proposed "orchestrator + 4 subagents (characters, script, art, voice)". After reading ArcReel's ADRs, we suggest this instead:
 
 ```
-主 agent（deepagents create_deep_agent）
- ├─ 工具：get_workflow_plan()            ← 用 Python 寫的狀態機，回傳 next_action
- ├─ 工具：extract_characters / write_storyboard / generate_character_sheet /
- │        render_shot / synthesize_voice / compose_video  …（每個都回結構化結果和錯誤）
- ├─ subagent：novel-reader      只讀長篇原文，回傳角色和場景摘要（context 隔離）
- └─ subagent：review-images     唯讀，用 vision 模型比對分鏡和角色參考圖，回傳評分報告
+Main agent (deepagents create_deep_agent)
+ ├─ tool: get_workflow_plan()            ← state machine in Python, returns next_action
+ ├─ tools: extract_characters / write_storyboard / generate_character_sheet /
+ │         render_shot / synthesize_voice / compose_video ... (each returns structured results and errors)
+ ├─ subagent: novel-reader      reads only the long source text, returns character and scene summaries (context isolation)
+ └─ subagent: review-images     read-only, compares storyboard images with character references using a vision model, returns a scored report
 ```
 
-理由：
+Reasons:
 
-- **好 demo，也好寫報告**：「狀態機決定下一步，LLM 負責執行和跟人溝通」很容易解釋，也很容易畫成圖。
-- **不會亂跳步、亂花錢**：准入條件寫在程式碼裡。
-- **subagent 有真正的理由存在**：一個是 context 隔離，一個是權限隔離。不是為了分工好看。
-- deepagents 本來就有 `write_todos`、虛擬檔案系統和 `interrupt_on`，可以直接對應到 ArcReel 的 TodoWrite、專案檔案和確認點。
+- **Easy to demo and easy to write up:** "the state machine decides the next step, the LLM executes and talks to people" is easy to explain and easy to draw.
+- **No skipped steps, no stray spending:** admission conditions live in code.
+- **Subagents have a real reason to exist:** one for context isolation, one for permission isolation, not to make the division of labor look neat.
+- deepagents already has `write_todos`, a virtual file system and `interrupt_on`, which map directly onto ArcReel's TodoWrite, project files and checkpoints.
 
-### 9.2 可以直接借的設計
+### 9.2 Designs we can borrow directly
 
-| ArcReel 做法 | 我們的簡化版 |
+| ArcReel approach | Our simplified version |
 | --- | --- |
-| `get_workflow_plan` 回傳 `next_action` | 一個 Python 函式，看 `state/` 下有哪些檔案、哪些已確認，回傳下一步 |
-| `script_plan` 草稿 → 確認 → 正式劇本 | `storyboard_draft.json` → interrupt → `storyboard.json` |
-| 角色三視圖 + 衍生（本體／衍生） | `characters.json` 每個角色有 `base` 和 `states[]`，每個狀態一張參考圖 |
-| `@[角色名]` 引用 | 分鏡只寫角色 ID，render 時自動帶參考圖 |
-| 參考圖順序：資產圖 → 上一張分鏡 | `render_shot` 自動帶入角色圖和上一鏡，換場時斷開 |
-| `review-images` 唯讀 subagent | 同名 subagent，只給 inspect 工具 |
-| 結構化錯誤 `problem.code` / `problem.action` | 工具失敗時回傳「原因 + 建議下一步」，讓 agent 自己修 |
-| 批次費用確認 | 生成前用 CopilotKit 渲染「預估 N 張圖、約 $X」確認卡 |
-| 角色聲音兩步確認 | 可省略，6 天內用固定 voice map 就好 |
-| `AgentQuestionnaire`、`TodoProgress` | CopilotKit 的 HITL action 和 todos 渲染 |
+| `get_workflow_plan` returns `next_action` | One function that looks at which files exist under `state/` and which are confirmed, and returns the next step |
+| `script_plan` draft → confirm → final script | `storyboard_draft.json` → interrupt → `storyboard.json` |
+| Three-view character sheets + derivatives (base / derivative) | `characters.json`: each character has a `base` and `states[]`, one reference image per state |
+| `@[character name]` references | The storyboard stores only character IDs; rendering attaches their reference images automatically |
+| Reference order: asset images → previous storyboard image | `render_shot` attaches the character images and the previous shot automatically, and drops it at scene changes |
+| Read-only `review-images` subagent | A subagent of the same name with inspect tools only |
+| Structured errors `problem.code` / `problem.action` | Failed tools return "reason + suggested next step" so the agent can fix things itself |
+| Batch cost confirmation | Before generating, CopilotKit renders an "about N images, about $X" confirmation card |
+| Two-step character voice confirmation | Can be skipped; a fixed voice map is enough within 6 days |
+| `AgentQuestionnaire`, `TodoProgress` | CopilotKit HITL actions and todo rendering |
 
-### 9.3 不要學的（6 天內做不完）
+### 9.3 What not to copy (won't fit in 6 days)
 
-多宮格、尾幀、參考生影片模式、全域資產庫、版本歷史 SQLite、剪映匯出、多供應商目錄、生成佇列持久化、遠端 MCP、沙箱。
+Multi-panel grids, end frames, reference-to-video mode, the global asset library, SQLite version history, Jianying export, the multi-provider catalog, a persistent generation queue, remote MCP, sandboxing.
 
-## 10. 值得細讀的檔案
+## 10. Files worth reading closely
 
-| 檔案 | 為什麼 |
+| File | Why |
 | --- | --- |
-| `docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md` | 為什麼撤掉 subagent、四層分工 |
-| `agent_runtime_profile/.claude/skills/video-workflow/SKILL.md` | agent 主迴圈的完整食譜 |
-| `agent_runtime_profile/CLAUDE.drama.md` | 很薄的 system prompt 範本 |
-| `agent_runtime_profile/.claude/skills/generate-assets/SKILL.md` | 角色三視圖、衍生、審圖檢查點 |
-| `agent_runtime_profile/.claude/skills/generate-storyboard/SKILL.md` | 參考圖裝配順序、一致性 |
-| `agent_runtime_profile/.claude/skills/generate-assets/references/image-review.md` | 審圖 rubric，可改寫成我們 critic 的 prompt |
-| `agent_runtime_profile/.claude/agents/review-images.md` | 唯讀 subagent 的定義 |
-| `lib/workflow/workflow_state.py`、`workflow_plan.py` | 狀態機實作 |
-| `server/agent_runtime/options_assembler.py` | Claude Agent SDK 的設定組裝（hooks、allowed_tools、in-process MCP） |
-| `frontend/src/components/copilot/`、`workflow/` | 側邊 copilot 和步驟面板 |
-| `website/docs/guide/comfyui.md` | ComfyUI workflow 節點綁定的做法 |
+| `docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md` | Why the subagents were removed, and the four-layer split |
+| `agent_runtime_profile/.claude/skills/video-workflow/SKILL.md` | The full recipe for the agent's main loop |
+| `agent_runtime_profile/CLAUDE.drama.md` | A template for a very thin system prompt |
+| `agent_runtime_profile/.claude/skills/generate-assets/SKILL.md` | Three-view character sheets, derivatives, review checkpoints |
+| `agent_runtime_profile/.claude/skills/generate-storyboard/SKILL.md` | Reference-image order and consistency |
+| `agent_runtime_profile/.claude/skills/generate-assets/references/image-review.md` | The image-review rubric; can be adapted into our critic prompt |
+| `agent_runtime_profile/.claude/agents/review-images.md` | Definition of the read-only subagent |
+| `lib/workflow/workflow_state.py`, `workflow_plan.py` | State machine implementation |
+| `server/agent_runtime/options_assembler.py` | How the Claude Agent SDK options are assembled (hooks, allowed_tools, in-process MCP) |
+| `frontend/src/components/copilot/`, `workflow/` | Side copilot and step panel |
+| `website/docs/guide/comfyui.md` | How ComfyUI workflow nodes are bound |
