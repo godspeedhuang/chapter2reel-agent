@@ -5,12 +5,14 @@ flowchart LR
     REPO["Git repo<br/>gitleaks hook + CI"]
   end
 
-  TEAM["Teammates (ADC)<br/>teammates var"]
+  TEAM["Developers: pnpm start:local<br/>own ADC, developers var"]
+  VIEW["Viewers: browser only<br/>viewers var"]
 
   subgraph GCP["GCP project: the-ai-edge-final-project"]
     subgraph SERVING["Serving (us-central1)"]
       AR[("Artifact Registry<br/>chapter2reel<br/>keeps 3 newest")]
-      RUN["Cloud Run chapter2reel<br/>private, 0 to 1 instance<br/>deploy_service flag"]
+      IAP["IAP Google sign-in<br/>OAuth client set in console"]
+      RUN["Cloud Run chapter2reel<br/>IAP only, 0 to 1 instance<br/>deploy_service flag"]
       SA["SA chapter2reel-run"]
     end
     subgraph STORAGE["Storage"]
@@ -39,7 +41,9 @@ flowchart LR
   DEV -- "ADC calls" --> TEXT
   DEV -- "ADC calls" --> MEDIA
   DEV -- "build-image.sh<br/>(Cloud Build, committed HEAD)" --> AR
-  DEV -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
+  DEV -- "browser<br/>(iap.httpsResourceAccessor)" --> IAP
+  VIEW -- "browser<br/>(iap.httpsResourceAccessor)" --> IAP
+  IAP -- "run.invoker<br/>(IAP service agent)" --> RUN
   AR -- "image" --> RUN
   RUN -- "runs as" --> SA
   SA -- "aiplatform.user" --> TEXT
@@ -49,7 +53,6 @@ flowchart LR
   DEV -- "upload chapter" --> SAMPLES
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> TEXT
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
-  TEAM -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
   TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
   QUOTA -. "caps requests" .-> MEDIA
@@ -60,4 +63,4 @@ flowchart LR
   FN -- "detach billing<br/>(billing.projectManager)" --> BA
 
   classDef ext stroke-dasharray: 5 5
-  class TEXT,MEDIA,DEV,REPO,BA,TEAM ext
+  class TEXT,MEDIA,DEV,REPO,BA,TEAM,VIEW ext

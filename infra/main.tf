@@ -29,6 +29,7 @@ resource "google_project_service" "apis" {
     "cloudquotas.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "serviceusage.googleapis.com",
+    "iap.googleapis.com", # Google sign-in in front of Cloud Run (viewers)
   ])
   service            = each.value
   disable_on_destroy = false
@@ -137,7 +138,8 @@ resource "google_secret_manager_secret_iam_member" "agent_app" {
 }
 
 # ---------------------------------------------------------------------------
-# Cloud Run: private (only invoker_members), scale to zero, at most
+# Cloud Run: behind IAP (Google sign-in; only invoker_members and viewers get
+# in), scale to zero, at most
 # var.max_instances, CPU only during requests
 # ---------------------------------------------------------------------------
 resource "google_cloud_run_v2_service" "agent" {
@@ -147,6 +149,7 @@ resource "google_cloud_run_v2_service" "agent" {
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
+  iap_enabled         = true
 
   template {
     service_account                  = google_service_account.agent.email
@@ -237,14 +240,26 @@ resource "google_cloud_run_v2_service" "agent" {
   ]
 }
 
-# Owner (invoker_members) and every teammate may call the service. They open it
-# with `gcloud run services proxy`, which signs requests with their own Google
-# login; there is no public access (no allUsers).
-resource "google_cloud_run_v2_service_iam_member" "invokers" {
-  for_each = var.deploy_service ? setunion(var.invoker_members, [for e in var.teammates : "user:${e}"]) : toset([])
+# Only IAP may invoke the service; people go through IAP's Google sign-in.
+# The IAP service agent must exist before apply (README step 5:
+# `gcloud beta services identity create --service=iap.googleapis.com`).
+resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
+  count = var.deploy_service ? 1 : 0
 
   name     = google_cloud_run_v2_service.agent[0].name
   location = var.region
   role     = "roles/run.invoker"
-  member   = each.value
+  member   = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-iap.iam.gserviceaccount.com"
+}
+
+# Who may get past IAP: the owner (invoker_members) and every viewer. No
+# allUsers. Viewers get nothing else (no Vertex, no buckets).
+resource "google_iap_web_cloud_run_service_iam_member" "viewers" {
+  for_each = var.deploy_service ? setunion(var.invoker_members, [for e in var.viewers : "user:${e}"]) : toset([])
+
+  project                = var.project_id
+  location               = var.region
+  cloud_run_service_name = google_cloud_run_v2_service.agent[0].name
+  role                   = "roles/iap.httpsResourceAccessor"
+  member                 = each.value
 }

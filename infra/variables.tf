@@ -34,7 +34,7 @@ variable "max_instances" {
 }
 
 variable "invoker_members" {
-  description = "IAM members allowed to call the private service, e.g. [\"user:you@example.com\"]. Everyone in var.teammates is added automatically."
+  description = "IAM members (the owner) allowed past IAP to the deployed app, e.g. [\"user:you@example.com\"]. Everyone in var.viewers is added automatically."
   type        = list(string)
   default     = []
 }
@@ -133,8 +133,14 @@ variable "app_env" {
   }
 }
 
-variable "teammates" {
-  description = "Teammate Google accounts (plain emails, no \"user:\" prefix). Each gets Vertex access on the project and read access to the samples bucket. Put real emails only in terraform.tfvars (gitignored)."
+variable "developers" {
+  description = "Google accounts (plain emails) that run the app locally with their own ADC: Vertex access on the project and read on the samples bucket. Real emails only in terraform.tfvars (gitignored)."
+  type        = list(string)
+  default     = []
+}
+
+variable "viewers" {
+  description = "Google accounts (plain emails) that only open the deployed app in a browser through IAP. No Vertex or bucket access. Real emails only in terraform.tfvars (gitignored)."
   type        = list(string)
   default     = []
 }

@@ -28,12 +28,14 @@ flowchart LR
     REPO["Git repo<br/>gitleaks hook + CI"]
   end
 
-  TEAM["Teammates (ADC)<br/>teammates var"]
+  TEAM["Developers: pnpm start:local<br/>own ADC, developers var"]
+  VIEW["Viewers: browser only<br/>viewers var"]
 
   subgraph GCP["GCP project: the-ai-edge-final-project"]
     subgraph SERVING["Serving (us-central1)"]
       AR[("Artifact Registry<br/>chapter2reel<br/>keeps 3 newest")]
-      RUN["Cloud Run chapter2reel<br/>private, 0 to 1 instance<br/>deploy_service flag"]
+      IAP["IAP Google sign-in<br/>OAuth client set in console"]
+      RUN["Cloud Run chapter2reel<br/>IAP only, 0 to 1 instance<br/>deploy_service flag"]
       SA["SA chapter2reel-run"]
     end
     subgraph STORAGE["Storage"]
@@ -62,7 +64,9 @@ flowchart LR
   DEV -- "ADC calls" --> TEXT
   DEV -- "ADC calls" --> MEDIA
   DEV -- "build-image.sh<br/>(Cloud Build, committed HEAD)" --> AR
-  DEV -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
+  DEV -- "browser<br/>(iap.httpsResourceAccessor)" --> IAP
+  VIEW -- "browser<br/>(iap.httpsResourceAccessor)" --> IAP
+  IAP -- "run.invoker<br/>(IAP service agent)" --> RUN
   AR -- "image" --> RUN
   RUN -- "runs as" --> SA
   SA -- "aiplatform.user" --> TEXT
@@ -72,7 +76,6 @@ flowchart LR
   DEV -- "upload chapter" --> SAMPLES
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> TEXT
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
-  TEAM -- "gcloud run proxy<br/>(invoker IAM)" --> RUN
   TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
   QUOTA -. "caps requests" .-> MEDIA
@@ -83,7 +86,7 @@ flowchart LR
   FN -- "detach billing<br/>(billing.projectManager)" --> BA
 
   classDef ext stroke-dasharray: 5 5
-  class TEXT,MEDIA,DEV,REPO,BA,TEAM ext
+  class TEXT,MEDIA,DEV,REPO,BA,TEAM,VIEW ext
 ```
 
 ## How the $200 cap works
@@ -115,8 +118,8 @@ it unlinked for weeks, or Google may delete the project's resources.
 
 - **No keys at all on GCP.** The org policy blocks API keys, and Cloud Run and
   the function use service accounts with only the roles they need.
-- **Cloud Run is private.** Only accounts in `invoker_members` can call it;
-  there is no public option. You open it through `gcloud run services proxy`.
+- **Cloud Run is behind IAP.** Only accounts in `invoker_members` and
+  `viewers` get past Google sign-in; there is no public option.
 - **Secrets never touch Terraform.** If you ever need one, add its name to
   `secret_env`; Terraform makes an empty Secret Manager slot and you add the
   value with `gcloud secrets versions add` (step 4).
@@ -132,13 +135,14 @@ it unlinked for weeks, or Google may delete the project's resources.
 
 | Resource | Notes |
 | --- | --- |
-| APIs: Vertex AI, Cloud Run, Artifact Registry, Cloud Build, Storage, IAM, Secret Manager, Billing Budgets, Cloud Billing, Cloud Functions, Eventarc, Pub/Sub, Cloud Quotas | enabling is free; left on at destroy |
+| APIs: Vertex AI, Cloud Run, Artifact Registry, Cloud Build, Storage, IAM, Secret Manager, Billing Budgets, Cloud Billing, Cloud Functions, Eventarc, Pub/Sub, Cloud Quotas, IAP | enabling is free; left on at destroy |
 | Service account `chapter2reel-run` | `aiplatform.user` on the project, `storage.objectUser` on the data bucket, `storage.objectViewer` on the samples bucket |
 | GCS bucket `<project>-chapter2reel-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
 | GCS bucket `<project>-chapter2reel-samples` | the demo chapter text. Private, versioned, no TTL, never force-deleted |
-| Teammate access (`teammates`) | per email: `aiplatform.user` and `serviceusage.serviceUsageConsumer` on the project, `storage.objectViewer` on the samples bucket only. Nothing on the data bucket |
+| Developer access (`developers`) | per email: `aiplatform.user` and `serviceusage.serviceUsageConsumer` on the project, `storage.objectViewer` on the samples bucket only. Nothing on the data bucket |
+| Viewer access (`viewers`) | per email: `iap.httpsResourceAccessor` on the Cloud Run service only |
 | Artifact Registry `chapter2reel` | keeps the 3 newest images |
-| Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout, private: `run.invoker` only for `invoker_members` and `teammates` |
+| Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout. IAP on: only the IAP service agent has `run.invoker`; `invoker_members` and `viewers` get `iap.httpsResourceAccessor` |
 | Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only, plus `serviceusage.serviceUsageConsumer` (Eventarc requires it for the trigger) |
 | Quota preferences | only the ones you list in `vertex_quota_caps` |
 
@@ -224,35 +228,63 @@ printf '%s' 'PASTE_VALUE' | gcloud secrets versions add <kebab-case-name> --data
 Set its `secret_env` value to `true` and apply. The value never appears in
 Terraform files or state.
 
-### 5. Deploy Cloud Run
+### 5. Deploy Cloud Run behind IAP
+
+Once per project, before the first deploy (IAP needs its service agent to
+exist so Terraform can grant it `run.invoker`):
+
+```bash
+gcloud services enable iap.googleapis.com --project the-ai-edge-final-project
+gcloud beta services identity create --service=iap.googleapis.com --project the-ai-edge-final-project
+```
 
 In `terraform.tfvars` set `deploy_service = true` and `image_tag` to the tag
 step 3 printed, then:
 
 ```bash
 terraform plan -out tfplan && terraform apply tfplan
+terraform output service_url
 ```
 
-**Opening it (owner and teammates).** The service has no public access and no
-password: Cloud Run checks each request's Google identity against `run.invoker`,
-which goes to `invoker_members` and everyone in `teammates`. Each person runs:
+**Once, in the console: OAuth client for outside accounts.** IAP's default
+Google-managed OAuth client only admits accounts inside the organization;
+Gmail viewers need a custom client with an External audience, and that can
+only be created in the console (the IAP OAuth Admin API was shut down on
+2026-03-19). Docs:
+<https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run>,
+<https://docs.cloud.google.com/iap/docs/custom-oauth-configuration>.
 
-```bash
-gcloud auth login            # the Google account listed in terraform.tfvars
-gcloud run services proxy chapter2reel --region us-central1 --project the-ai-edge-final-project
-# browse http://localhost:8080
-```
+1. Cloud Run > `chapter2reel` > **Security** tab > IAP > edit / configure.
+   When it asks for a consent screen, choose audience **External**, then
+   **Auto generate credentials**. IAP creates the OAuth client and attaches it
+   at project level; no secret is copied anywhere.
+2. Google Auth Platform > **Audience**: while the app is in **Testing**, add
+   every viewer as a test user (up to 100). Or click **Publish app**: with only
+   the basic sign-in scopes it needs no Google review.
 
-The proxy signs requests with that person's own login. Anyone else gets 403.
-
-Why not IAP sign-in in the browser: IAP on Cloud Run uses a Google-managed
-OAuth client that only admits users inside the organization; Gmail teammates
-need a custom OAuth client with an External consent screen, which can only be
-created in the console (the IAP OAuth Admin API was shut down on 2026-03-19).
-See <https://docs.cloud.google.com/iap/docs/custom-oauth-configuration> and
-<https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run>.
+Manual alternative to step 1: create a Web OAuth client with redirect URI
+`https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`, then
+`gcloud iap settings set iap_settings.yaml --project the-ai-edge-final-project --resource-type=cloud-run --region us-central1 --service chapter2reel`
+with `accessSettings.oauthSettings.clientId` / `clientSecret` in the YAML. Keep
+that file out of git and delete it after.
 
 New version: commit, run step 3 again, put the new tag in `image_tag`, apply.
+
+### Developer access (run it locally)
+
+Add the email to `developers` in `terraform.tfvars` and apply. The developer
+then runs `pnpm start:local` in the repo (it signs them in with
+`gcloud auth application-default login`, sets the quota project and starts
+http://localhost:3000). Their Vertex calls bill to this project and count
+against the same cap; their output stays in their own `data/`.
+
+### Viewer access (browser only)
+
+Add the email to `viewers` in `terraform.tfvars`, apply, and (while the
+consent screen is in Testing) add it as a test user. The viewer opens the
+`service_url`, signs in with that Google account, and uses the app. Nothing to
+install. Everyone shares one project state on the deployed app (one instance,
+one data bucket), so two viewers at once can overwrite each other's run.
 
 ### 6. Set the Vertex quota caps
 
@@ -284,25 +316,14 @@ vertex_quota_caps = [
 per-project quota (Gemini models on Dynamic Shared Quota don't), the kill
 switch, `max_instances = 1` and the app's own cost gate are the limits for it.
 
-### 7. Add a teammate
+### 7. Demo chapter upload
 
-Put their Google account in `teammates` in `terraform.tfvars` (plain email,
-never in committed files), then `terraform plan -out tfplan && terraform apply tfplan`.
-Upload the demo chapter once (path in `../samples/README.md`):
+Upload it once (path in `../samples/README.md`); developers' local apps and the
+deployed app both fetch it from here through `SAMPLES_GCS_URI`:
 
 ```bash
 gcloud storage cp ../samples/<chapter>.json "$(terraform output -raw samples_bucket)/"
 ```
-
-The teammate then runs, on their own machine:
-
-```bash
-gcloud auth application-default login
-gcloud auth application-default set-quota-project the-ai-edge-final-project
-gcloud storage cp gs://the-ai-edge-final-project-chapter2reel-samples/<chapter>.json samples/
-```
-
-Their Vertex calls bill to this project and count against the same cap.
 
 ### App settings
 
@@ -324,4 +345,4 @@ and `FFMPEG_PATH`. `MEDIA_LOCATION` is `global` too.
   two instances writing one file would clash. Another reason for
   `max_instances = 1`.
 - State is local (`terraform.tfstate`, gitignored). Only one person should run
-  `apply`; teammates get access through `teammates`.
+  `apply`; others get access through `developers` and `viewers`.

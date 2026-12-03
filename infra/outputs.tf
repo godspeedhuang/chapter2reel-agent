@@ -20,6 +20,6 @@ output "service_url" {
 }
 
 output "samples_bucket" {
-  description = "Upload the demo chapter here (README: Add a teammate)."
+  description = "Upload the demo chapter here (README: Developer access)."
   value       = "gs://${google_storage_bucket.samples.name}"
 }

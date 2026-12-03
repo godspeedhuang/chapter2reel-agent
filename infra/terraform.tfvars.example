@@ -2,15 +2,19 @@
 
 billing_account_id = "XXXXXX-XXXXXX-XXXXXX"
 
-# Who may open the private Cloud Run service.
+# Owner: may open the deployed app (IAP).
 invoker_members = [
   "user:you@example.com",
   # "user:teammate@example.com",
 ]
 
-# Teammates: Vertex access + read on the samples bucket (plain emails).
-teammates = [
-  # "teammate@example.com",
+# Developers run the app locally (Vertex + samples bucket); viewers only open
+# the deployed app in a browser (IAP). Plain emails.
+developers = [
+  # "dev@example.com",
+]
+viewers = [
+  # "viewer@example.com",
 ]
 
 # Spending cap (defaults shown). Test with dry run first, then set false.
