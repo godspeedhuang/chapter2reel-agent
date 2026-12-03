@@ -83,7 +83,8 @@ Flat. Depth is a 1px `line` (or `--border`) and a slightly lighter `panel`. No s
 ## Components
 
 - **Approval card (chat):** card-title + status on one row, the agent's summary in body text, the computed figures in `--muted-foreground` below. Status after answering is a plain word ("Approved", "Changes requested") in muted text, never raw JSON. Buttons: one primary (`--brand` fill) and one outline.
-- **Selectable item (workspace):** shot images and character sheets are buttons that make the item the assistant's context. Selected shows a 2px `accent` ring (it counts as a focus marker). Hover or focus reveals an outline "Edit with Assistant" button that selects and opens the assistant. Escape clears the selection.
+- **Selectable item (workspace):** shot images and character sheets are buttons that make the item the assistant's context. Selected shows a 2px `accent` ring (it counts as a focus marker). Hover or focus reveals an outline "Edit with Assistant" button that attaches the item and opens the assistant. Several items can be attached. Escape clears them.
+- **Attachment chips (chat):** attached items show above the input as small chips (thumbnail, label, remove button) in `--card` with a `--border` line. A sent message shows them as 80px thumbnails with a caption above the user's text, like an image attachment.
 - **Buttons:** one primary per group, in the theme color; everything else outline or plain text. Visible focus ring in the theme color. Disabled at 50% opacity.
 - **Metadata lines:** `muted`, `meta` size, no icons.
 

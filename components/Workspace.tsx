@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Project } from "@/lib/types";
 import type { StageId, WorkflowPlan } from "@/lib/workflow/plan";
-import { type Selection, isSelected, setAssistant, useAssistant } from "./useAssistant";
+import { type Selection, addSelection, isSelected, setAssistant, toggleSelection, useAssistant } from "./useAssistant";
 import { media, useProject } from "./useProject";
 
 const STAGES: { id: StageId; label: string }[] = [
@@ -197,14 +197,17 @@ function Selectable({ sel, className = "", children }: { sel: Selection; classNa
         type="button"
         aria-pressed={on}
         aria-label={`Select ${label} for the assistant`}
-        onClick={() => setAssistant({ selected: on ? undefined : sel })}
+        onClick={() => toggleSelection(sel)}
         className="block w-full cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
       >
         {children}
       </button>
       <button
         type="button"
-        onClick={() => setAssistant({ selected: sel, open: true })}
+        onClick={() => {
+          addSelection(sel);
+          setAssistant({ open: true });
+        }}
         aria-label={`Edit ${label} with the assistant`}
         className="absolute right-2 top-2 rounded-md border border-[var(--line)] bg-[var(--bg)]/90 px-2 py-1 text-xs font-medium opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
       >
