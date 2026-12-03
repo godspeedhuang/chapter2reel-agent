@@ -4,12 +4,11 @@
 # Quotas apply immediately (no billing lag): once a limit is reached, further
 # calls get 429 until the window resets.
 #
-# The exact quota ids and dimensions differ per model and change over time, and
-# models on Dynamic Shared Quota have no per-project quota to lower. So the
-# list starts empty: README step 6 shows how to look up the ids for
-# gemini-3.5-flash (global), gemini-2.5-flash-image and
-# gemini-2.5-flash-preview-tts (us-central1), then you add them to
-# vertex_quota_caps in terraform.tfvars.
+# Checked 2026-12-03 (gcloud beta quotas info list): the app's text and image
+# models (gemini-3.5-flash-lite, gemini-3.1-flash-lite-image, global) are on
+# Dynamic Shared Quota, so there is no per-project quota to lower. TTS
+# (gemini-2.5-flash-preview-tts, global) defaults to 10 requests/min. What is
+# set here: Veo video blocked at 0/min, since the app never uses it.
 # ---------------------------------------------------------------------------
 resource "google_cloud_quotas_quota_preference" "vertex_caps" {
   for_each = { for c in var.vertex_quota_caps : c.name => c }

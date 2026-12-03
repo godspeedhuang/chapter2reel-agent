@@ -14,8 +14,8 @@ AI with a service account, so the app needs **no API keys**.
 Status on 2026-12-03: applied. Cloud Run runs image `agent:83a043b` behind IAP
 with the custom OAuth client `chapter2reel-iap` (step 5), and Gmail sign-in
 works. The consent screen is in Testing, so viewers must also be test users.
-The kill switch is live (`kill_switch_dry_run = false`). Still open: the Vertex
-quota caps (step 6, `vertex_quota_caps` is empty).
+The kill switch is live (`kill_switch_dry_run = false`). Vertex quota caps:
+Veo blocked at 0/min (step 6; text and image models cannot be capped).
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
 once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
@@ -96,9 +96,10 @@ flowchart LR
 There is no "hard limit" switch in GCP: budgets only send alerts, and billing
 data arrives hours late. So there are three layers:
 
-1. **Instant brake: Vertex quotas** (`quotas.tf`). Lower per-minute/per-day
-   request limits for the text, image and TTS models. These act immediately;
-   over the limit, calls get a 429 error.
+1. **Instant brake: Vertex quotas** (`quotas.tf`). They act immediately (over
+   the limit, calls get a 429 error), but only where a model has a
+   per-project quota: here that blocks Veo and leaves TTS at 10/min. The text
+   and image models have none (step 6).
 2. **Kill switch: budget + function** (`budget.tf`). A $200 budget publishes
    every cost update to Pub/Sub. A small Cloud Function reads them, and once
    cost reaches **$150** it **detaches the billing account from the project**,

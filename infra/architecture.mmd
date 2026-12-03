@@ -23,7 +23,7 @@ flowchart LR
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
       MEDIA["Image + TTS<br/>global"]
-      QUOTA["Quota overrides<br/>vertex_quota_caps"]
+      QUOTA["Quota overrides<br/>Veo blocked at 0/min"]
     end
     subgraph GUARDS["Cost guards"]
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
@@ -55,8 +55,6 @@ flowchart LR
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
   TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
-  QUOTA -. "caps requests" .-> MEDIA
-  QUOTA -. "caps requests" .-> TEXT
   BUDGET -- "cost updates" --> TOPIC
   TOPIC -- "trigger" --> FN
   SRC -- "code zip" --> FN
