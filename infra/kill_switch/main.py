@@ -28,13 +28,21 @@ def stop_billing(cloud_event):
 
     name = f"projects/{PROJECT_ID}"
     client = billing_v1.CloudBillingClient()
-    info = client.get_project_billing_info(name=name)
-    if not info.billing_enabled:
-        print("Billing already disabled.")
-        return
+    # Reading billing info needs resourcemanager.projects.get, which the
+    # least-privilege role (billing.projectManager) lacks. Like Google's sample,
+    # treat "can't tell" as "billing is on" and go ahead.
+    try:
+        info = client.get_project_billing_info(name=name)
+        if not info.billing_enabled:
+            print("Billing already disabled.")
+            return
+        account = info.billing_account_name
+    except Exception as e:  # noqa: BLE001
+        print(f"Could not read billing info ({type(e).__name__}); assuming billing is enabled.")
+        account = "(unknown)"
 
     if DRY_RUN:
-        print(f"DRY_RUN: would detach billing account {info.billing_account_name} from {name}")
+        print(f"DRY_RUN: would detach billing account {account} from {name}")
         return
 
     client.update_project_billing_info(
