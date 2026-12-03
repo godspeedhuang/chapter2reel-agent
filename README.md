@@ -22,6 +22,16 @@ In the assistant, click **Adapt the demo chapter**. The demo chapter file is not
 
 ## Collaborating
 
+Quick start for a teammate, once the owner has added your Google email to `teammates` in `infra/terraform.tfvars` and applied it. You need Node 22+ and pnpm (`npm i -g pnpm`); the script tells you if gcloud or ffmpeg is missing.
+
+```bash
+git clone https://github.com/godspeedhuang/chapter2reel-agent.git
+cd chapter2reel-agent
+pnpm start:local
+```
+
+The first run opens a browser for the Google login, then serves http://localhost:3000. The steps below explain each part.
+
 **1. Get access.** Send the owner the Google account email you will sign in with. The owner adds it to the `teammates` list in `infra/terraform.tfvars` and runs `terraform -chdir=infra apply`, which grants Vertex AI User on the project and read access to the samples bucket. Nothing else is shared: no keys, no service-account files.
 
 **2. Install the tools.** Node 22 or newer, pnpm (`corepack enable pnpm`), the gcloud CLI, and optionally ffmpeg (`brew install ffmpeg`; a bundled copy is used otherwise).
