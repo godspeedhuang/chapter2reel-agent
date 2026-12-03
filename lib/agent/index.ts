@@ -12,6 +12,7 @@ function safe<A>(fn: (a: A) => Promise<unknown>) {
     try {
       return await fn(a);
     } catch (e) {
+      console.error("[tool error]", e);
       return { error: e instanceof Error ? e.message : String(e), next: (await t.getWorkflowPlan()).next_action };
     }
   };
