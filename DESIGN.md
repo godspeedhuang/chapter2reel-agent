@@ -52,7 +52,7 @@ components:
 
 ## Overview
 
-Operate mode: the user is reviewing and approving work, so the UI stays out of the way. Two surfaces share the screen. The **workspace** (left) uses this file's tokens. The **chat** (right) is CopilotKit's sidebar, a neutral gray dark theme; anything rendered inside it (approval cards, tool renders) uses CopilotKit's own tokens so it looks native there.
+Operate mode: the user is reviewing and approving work, so the UI stays out of the way. Two surfaces share the screen. The **workspace** (full width) uses this file's tokens. The **assistant** is CopilotKit's popup, a floating window in the bottom-right corner, a neutral gray dark theme; anything rendered inside it (approval cards, tool renders) uses CopilotKit's own tokens so it looks native there.
 
 The whole app is near-monochrome. Hierarchy comes from weight, size and the two text tones (`text`, `muted`), not from color.
 
@@ -83,6 +83,7 @@ Flat. Depth is a 1px `line` (or `--border`) and a slightly lighter `panel`. No s
 ## Components
 
 - **Approval card (chat):** card-title + status on one row, the agent's summary in body text, the computed figures in `--muted-foreground` below. Status after answering is a plain word ("Approved", "Changes requested") in muted text, never raw JSON. Buttons: one primary (`--brand` fill) and one outline.
+- **Selectable item (workspace):** shot images and character sheets are buttons that make the item the assistant's context. Selected shows a 2px `accent` ring (it counts as a focus marker). Hover or focus reveals an outline "Edit with Assistant" button that selects and opens the assistant. Escape clears the selection.
 - **Buttons:** one primary per group, in the theme color; everything else outline or plain text. Visible focus ring in the theme color. Disabled at 50% opacity.
 - **Metadata lines:** `muted`, `meta` size, no icons.
 

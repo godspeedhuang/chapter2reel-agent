@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Project } from "@/lib/types";
 import type { StageId, WorkflowPlan } from "@/lib/workflow/plan";
+import { type Selection, isSelected, setAssistant, useAssistant } from "./useAssistant";
 import { media, useProject } from "./useProject";
 
 const STAGES: { id: StageId; label: string }[] = [
@@ -111,7 +112,7 @@ function NovelView({ p }: { p: Project }) {
   if (!p.chapter)
     return (
       <Empty>
-        Ask the copilot on the right: <b>“Adapt the demo chapter into a motion comic.”</b>
+        Ask the assistant (bottom right): <b>“Adapt the demo chapter into a motion comic.”</b>
         <br />
         Or paste your own chapter into the chat.
       </Empty>
@@ -166,19 +167,49 @@ function CharactersView({ p }: { p: Project }) {
                 <span>{s.id}</span>
                 <Score score={s.review?.score} attempts={s.attempts} />
               </div>
-              {s.sheet ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={media(s.sheet, p.updatedAt)} alt={`${c.name} ${s.id}`} className="w-full rounded border border-[var(--line)]" />
-              ) : (
-                <div className="flex aspect-video items-center justify-center rounded border border-dashed border-[var(--line)] text-xs text-[var(--muted)]">
-                  sheet not drawn yet
-                </div>
-              )}
+              <Selectable sel={{ kind: "sheet", id: `${c.id}:${s.id}`, label: `${c.name} (${s.id})` }}>
+                {s.sheet ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={media(s.sheet, p.updatedAt)} alt={`${c.name} ${s.id}`} className="w-full rounded border border-[var(--line)]" />
+                ) : (
+                  <div className="flex aspect-video items-center justify-center rounded border border-dashed border-[var(--line)] text-xs text-[var(--muted)]">
+                    sheet not drawn yet
+                  </div>
+                )}
+              </Selectable>
               {s.review && !s.review.passed && <p className="mt-1 text-xs text-amber-300">{s.review.issues.join("; ")}</p>}
             </div>
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Click to make an item the assistant's context; hover shows a shortcut that also opens the assistant. */
+function Selectable({ sel, className = "", children }: { sel: Selection; className?: string; children: React.ReactNode }) {
+  const { selected } = useAssistant();
+  const label = sel.label;
+  const on = isSelected(sel, selected);
+  return (
+    <div className={`group relative rounded ${on ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--panel)]" : ""} ${className}`}>
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={`Select ${label} for the assistant`}
+        onClick={() => setAssistant({ selected: on ? undefined : sel })}
+        className="block w-full cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+      >
+        {children}
+      </button>
+      <button
+        type="button"
+        onClick={() => setAssistant({ selected: sel, open: true })}
+        aria-label={`Edit ${label} with the assistant`}
+        className="absolute right-2 top-2 rounded-md border border-[var(--line)] bg-[var(--bg)]/90 px-2 py-1 text-xs font-medium opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+      >
+        Edit with Assistant
+      </button>
     </div>
   );
 }
@@ -194,14 +225,16 @@ function StoryboardView({ p }: { p: Project }) {
             <span className="font-semibold">{s.id}</span>
             <Score score={s.review?.score} attempts={s.attempts} />
           </div>
-          {s.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={media(s.image)} alt={s.id} className="mb-2 aspect-[9/16] w-full rounded object-cover" />
-          ) : (
-            <div className="mb-2 flex aspect-[9/16] w-full items-center justify-center rounded border border-dashed border-[var(--line)] p-3 text-center text-xs text-[var(--muted)]">
-              {s.visual}
-            </div>
-          )}
+          <Selectable sel={{ kind: "shot", id: s.id, label: s.id }} className="mb-2">
+            {s.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={media(s.image)} alt={s.id} className="aspect-[9/16] w-full rounded object-cover" />
+            ) : (
+              <div className="flex aspect-[9/16] w-full items-center justify-center rounded border border-dashed border-[var(--line)] p-3 text-center text-xs text-[var(--muted)]">
+                {s.visual}
+              </div>
+            )}
+          </Selectable>
           <p className="text-xs text-[var(--muted)]">
             {s.scene} · {s.camera}
           </p>
@@ -239,7 +272,7 @@ function LogBar({ p }: { p: Project }) {
   const last = p.log.at(-1);
   if (!last) return null;
   return (
-    <footer className="border-t border-[var(--line)] px-6 py-2 text-xs text-[var(--muted)]">
+    <footer className="border-t border-[var(--line)] py-2 pl-6 pr-24 text-xs text-[var(--muted)]">
       {new Date(last.at).toLocaleTimeString()} · {last.message}
     </footer>
   );
