@@ -11,7 +11,10 @@ AI with a service account, so the app needs **no API keys**.
 
 ## Architecture
 
-Applied on 2026-12-03 except Cloud Run (created once `deploy_service = true`).
+Fully applied on 2026-12-03: Cloud Run runs image `agent:83a043b` behind IAP
+(the URL redirects to Google sign-in). Still to do by the owner: the one-time
+console OAuth steps in step 5 (Auto generate credentials, Publish app) so
+Gmail viewers can sign in.
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
 once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
