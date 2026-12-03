@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "smoke": "tsx --env-file-if-exists=.env.local scripts/smoke.ts",
+    "start:local": "bash scripts/start.sh",
     "probe": "tsx --env-file-if-exists=.env.local scripts/probe.ts"
   },
   "dependencies": {

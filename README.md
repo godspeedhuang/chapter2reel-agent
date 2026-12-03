@@ -7,21 +7,32 @@ An LLM agent that turns a web-novel chapter into a vertical (9:16) anime motion 
 ## Quick start
 
 ```bash
-cd agent
-pnpm install
-cp .env.example .env.local   # then: gcloud auth application-default login
-pnpm dev                     # http://localhost:3000
+pnpm start:local   # checks tools and Google login, writes .env.local, installs, runs http://localhost:3000
 ```
 
-In the assistant, click **Adapt the demo chapter**. The demo chapter file is not in git; set `SAMPLES_GCS_URI` to fetch it from GCS, or see `samples/README.md` to recreate it.
+By hand: `pnpm install`, `cp .env.example .env.local`, `gcloud auth application-default login`, `pnpm dev`.
 
-Teammates: ask the owner to add your Google account to the GCP project (Vertex AI User, plus read access to the samples bucket), then run `gcloud auth application-default login`, copy `.env.example` to `.env.local` and fill in `SAMPLES_GCS_URI`.
+In the assistant, click **Adapt the demo chapter**. The demo chapter file is not in git; set `SAMPLES_GCS_URI` to fetch it from GCS, or see `samples/README.md` to recreate it.
 
 - Everything runs on Vertex AI through ADC (`gcloud auth application-default login`, project `GOOGLE_CLOUD_PROJECT`); no API keys. Text in `GOOGLE_CLOUD_LOCATION=global`, images and voice in `MEDIA_LOCATION=global`. Needs a GCP account with paid billing (the Free Trial gets 403). Read `AGENTS.md` for the cost rules first.
 - `MEDIA_BACKEND=vertex`: real images and voice. `MEDIA_BACKEND=mock`: placeholder images, silent voice and a fake critic, so only the text calls cost money.
 - One `TEXT_MODEL` (default `gemini-3.5-flash-lite`; images `gemini-3.1-flash-lite-image`) for the agent and the tools; `AGENT_MODEL` optionally overrides the agent's.
 - `pnpm smoke` runs the whole pipeline without the agent (gates auto-approved). Good for checking keys and ffmpeg.
 - ffmpeg: uses `ffmpeg` on PATH (`brew install ffmpeg`), else the bundled `ffmpeg-static`.
+
+## Collaborating
+
+**1. Get access.** Send the owner the Google account email you will sign in with. The owner adds it to the `teammates` list in `infra/terraform.tfvars` and runs `terraform -chdir=infra apply`, which grants Vertex AI User on the project and read access to the samples bucket. Nothing else is shared: no keys, no service-account files.
+
+**2. Install the tools.** Node 22 or newer, pnpm (`corepack enable pnpm`), the gcloud CLI, and optionally ffmpeg (`brew install ffmpeg`; a bundled copy is used otherwise).
+
+**3. Start.** `pnpm start:local`. The first run opens a browser to sign in to Google, writes `.env.local` from `.env.example`, installs dependencies and starts the app. The demo chapter downloads from GCS the first time you click **Adapt the demo chapter**. Run the same command again any time; it skips what is already done.
+
+**4. Work on a branch.** Create a feature branch from `main`, make small commits split by function ("Area: one-line description", in English), run `pnpm typecheck`, push the branch and open a PR. Read `AGENTS.md` (conventions, cost rules) and `DESIGN.md` (UI rules) first. Never commit `.env.local`, keys or `data/`.
+
+**5. Mind the cost.** Every real run bills the owner's GCP project. The budget is shared, and a kill switch detaches billing at $150, which stops the app for everyone. Use `MEDIA_BACKEND=mock` in `.env.local` for UI and flow work (free placeholder images and voice; only the cheap text calls are billed). For real runs, read the cost card before approving and watch the cost meter under the chat input.
+
+**Coding agents.** Claude Code and Codex both read `AGENTS.md` (`CLAUDE.md` points to it), so an agent in your checkout follows the same rules.
 
 ## System architecture
 
