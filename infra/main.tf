@@ -29,7 +29,8 @@ resource "google_project_service" "apis" {
     "cloudquotas.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "serviceusage.googleapis.com",
-    "iap.googleapis.com", # Google sign-in in front of Cloud Run (viewers)
+    "iap.googleapis.com",        # Google sign-in in front of Cloud Run (viewers)
+    "monitoring.googleapis.com", # email channels for budget alerts (alert_emails)
   ])
   service            = each.value
   disable_on_destroy = false

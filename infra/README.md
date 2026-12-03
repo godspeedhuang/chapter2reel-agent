@@ -56,6 +56,7 @@ flowchart LR
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
       FN["Function budget-kill-switch<br/>detach at $150<br/>DRY_RUN flag"]
       SRC[("GCS function source")]
+      CHAN["Monitoring email channels<br/>alert_emails (tfvars)"]
     end
   end
 
@@ -86,6 +87,7 @@ flowchart LR
   TOPIC -- "trigger" --> FN
   SRC -- "code zip" --> FN
   FN -- "detach billing<br/>(billing.projectManager)" --> BA
+  BUDGET -- "threshold emails" --> CHAN
 
   classDef ext stroke-dasharray: 5 5
   class TEXT,MEDIA,DEV,REPO,BA,TEAM,VIEW ext
@@ -105,7 +107,8 @@ data arrives hours late. So there are three layers:
    cost reaches **$150** it **detaches the billing account from the project**,
    which stops every paid service in it. The $50 gap covers the hours of billing
    lag. Its service account can only unlink billing from this one project.
-3. **Email alerts** to the billing account's admins when actual spend reaches
+3. **Email alerts** to the billing account's admins, plus any `alert_emails`
+   in `terraform.tfvars` (Cloud Monitoring email channels), when actual spend reaches
    $5, $10, $25, $50, $75, $100, $125, $150 and $200 (`budget_alert_amounts_usd`).
    Each threshold emails once per budget window, hours after the spend
    (billing lag). There are no forecast alerts: Google allows them only on

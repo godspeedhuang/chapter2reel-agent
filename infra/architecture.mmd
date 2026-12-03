@@ -29,6 +29,7 @@ flowchart LR
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
       FN["Function budget-kill-switch<br/>detach at $150<br/>DRY_RUN flag"]
       SRC[("GCS function source")]
+      CHAN["Monitoring email channels<br/>alert_emails (tfvars)"]
     end
   end
 
@@ -59,6 +60,7 @@ flowchart LR
   TOPIC -- "trigger" --> FN
   SRC -- "code zip" --> FN
   FN -- "detach billing<br/>(billing.projectManager)" --> BA
+  BUDGET -- "threshold emails" --> CHAN
 
   classDef ext stroke-dasharray: 5 5
   class TEXT,MEDIA,DEV,REPO,BA,TEAM,VIEW ext

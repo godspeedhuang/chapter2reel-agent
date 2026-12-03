@@ -23,6 +23,10 @@ viewer_group = "" # e.g. "my-viewers@googlegroups.com"
 budget_total_usd    = 200
 kill_switch_usd     = 150
 kill_switch_dry_run = true
+# Extra addresses for the budget threshold emails (max 5).
+alert_emails = [
+  # "you@example.com",
+]
 
 # Step 5: set true after the image is pushed.
 deploy_service = false

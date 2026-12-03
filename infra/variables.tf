@@ -65,6 +65,12 @@ variable "budget_alert_amounts_usd" {
   default     = [5, 10, 25, 50, 75, 100, 125, 150, 200]
 }
 
+variable "alert_emails" {
+  description = "Extra addresses that get the budget threshold emails (besides the billing account admins). Set in terraform.tfvars only, never in committed files."
+  type        = list(string)
+  default     = []
+}
+
 variable "kill_switch_usd" {
   description = "When reported cost reaches this, the function detaches billing from the project. Kept below budget_total_usd because billing data lags by hours."
   type        = number

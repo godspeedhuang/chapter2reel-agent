@@ -26,6 +26,16 @@ resource "google_pubsub_topic_iam_member" "billing_publisher" {
   member = "serviceAccount:billing-budget-alert@system.gserviceaccount.com"
 }
 
+# Extra email recipients for the threshold alerts (Cloud Monitoring channels;
+# a budget accepts at most 5).
+resource "google_monitoring_notification_channel" "budget_email" {
+  for_each     = toset(var.alert_emails)
+  display_name = "Budget alert ${each.value}"
+  type         = "email"
+  labels       = { email_address = each.value }
+  depends_on   = [google_project_service.apis]
+}
+
 resource "google_billing_budget" "cap" {
   billing_account = var.billing_account_id
   display_name    = "AI Edge Project 2 - hard cap"
@@ -68,6 +78,9 @@ resource "google_billing_budget" "cap" {
   all_updates_rule {
     pubsub_topic   = google_pubsub_topic.budget.id
     schema_version = "1.0"
+    monitoring_notification_channels = [
+      for c in google_monitoring_notification_channel.budget_email : c.id
+    ]
     # Keep the default emails to billing admins (you).
     disable_default_iam_recipients = false
   }
