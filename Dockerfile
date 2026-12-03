@@ -8,7 +8,12 @@ RUN pnpm install --frozen-lockfile
 
 FROM deps AS build
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+# next build loads route modules, and lib/agent creates the Vertex client at
+# load time, so it needs a project id. No credentials are used during the
+# build; Cloud Run sets the real values at runtime.
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    GOOGLE_CLOUD_PROJECT=the-ai-edge-final-project \
+    GOOGLE_CLOUD_LOCATION=global
 RUN pnpm build
 
 FROM node:22-slim AS run
