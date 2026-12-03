@@ -12,4 +12,6 @@
 }
 ```
 
+Teammates do not need to rebuild it: with `SAMPLES_GCS_URI` set in `.env.local` (the private `gs://` path of this file in the team GCP project), `load_chapter` downloads it once through ADC and caches it here. You need read access to that bucket.
+
 The text comes from the Project 1 dataset (HF `OmniAICreator/RoyalRoad-1.61M`, the first chapter of that book). Any other chapter works too: paste it in the chat, or pass `text` to `load_chapter`.

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { GoogleAuth } from "google-auth-library";
 import { z } from "zod";
 import { composeVideo } from "../media/compose";
 import { pcmToWav } from "../media/encode";
@@ -57,13 +58,30 @@ export async function getWorkflowPlan() {
   return computePlan(await loadProject());
 }
 
+const DEMO_CHAPTER = path.join(/*turbopackIgnore: true*/ process.cwd(), "samples", "forge-of-destiny-prologue.json");
+
+/** The demo chapter is not in git (copyright). Read the local copy, else fetch it once from SAMPLES_GCS_URI via ADC. */
+async function readDemoChapter(): Promise<string> {
+  try {
+    return await fs.readFile(DEMO_CHAPTER, "utf8");
+  } catch {
+    const uri = process.env.SAMPLES_GCS_URI;
+    const m = uri?.match(/^gs:\/\/([^/]+)\/(.+)$/);
+    if (!m) throw new Error("Demo chapter missing: add samples/forge-of-destiny-prologue.json or set SAMPLES_GCS_URI (see samples/README.md).");
+    const client = await new GoogleAuth({ scopes: "https://www.googleapis.com/auth/devstorage.read_only" }).getClient();
+    const url = `https://storage.googleapis.com/storage/v1/b/${m[1]}/o/${encodeURIComponent(m[2])}?alt=media`;
+    const res = await client.request<string>({ url, responseType: "text" });
+    await fs.writeFile(DEMO_CHAPTER, res.data);
+    return res.data;
+  }
+}
+
 export async function loadChapter(input: { text?: string; title?: string }) {
   let chapter: Chapter;
   if (input.text && input.text.trim().length > 200) {
     chapter = { title: input.title || "Untitled", author: "unknown", chapterTitle: input.title || "Chapter", text: input.text.trim() };
   } else {
-    const raw = await fs.readFile(path.join(/*turbopackIgnore: true*/ process.cwd(), "samples", "forge-of-destiny-prologue.json"), "utf8");
-    chapter = JSON.parse(raw) as Chapter;
+    chapter = JSON.parse(await readDemoChapter()) as Chapter;
   }
   await resetProject();
   const p = await updateProject((p) => {

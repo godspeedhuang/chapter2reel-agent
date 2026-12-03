@@ -13,7 +13,9 @@ cp .env.example .env.local   # then: gcloud auth application-default login
 pnpm dev                     # http://localhost:3000
 ```
 
-In the copilot panel, click **Adapt the demo chapter**. The demo chapter file is not in git; see `samples/README.md` to recreate it.
+In the assistant, click **Adapt the demo chapter**. The demo chapter file is not in git; set `SAMPLES_GCS_URI` to fetch it from GCS, or see `samples/README.md` to recreate it.
+
+Teammates: ask the owner to add your Google account to the GCP project (Vertex AI User, plus read access to the samples bucket), then run `gcloud auth application-default login`, copy `.env.example` to `.env.local` and fill in `SAMPLES_GCS_URI`.
 
 - Everything runs on Vertex AI through ADC (`gcloud auth application-default login`, project `GOOGLE_CLOUD_PROJECT`); no API keys. Text in `GOOGLE_CLOUD_LOCATION=global`, images and voice in `MEDIA_LOCATION=global`. Needs a GCP account with paid billing (the Free Trial gets 403). Read `AGENTS.md` for the cost rules first.
 - `MEDIA_BACKEND=vertex`: real images and voice. `MEDIA_BACKEND=mock`: placeholder images, silent voice and a fake critic, so only the text calls cost money.
