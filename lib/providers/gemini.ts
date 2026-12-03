@@ -1,6 +1,7 @@
 import { GoogleGenAI, Modality } from "@google/genai";
 import { z } from "zod";
 import { pcmToWav, wavDuration } from "../media/encode";
+import { genaiTokens, recordUsage } from "../usage";
 import type { MediaFile, MediaProvider } from "./types";
 
 // Vertex AI through ADC (gcloud auth application-default login); the org disallows API keys.
@@ -45,6 +46,7 @@ export function createGeminiProvider(): MediaProvider {
           temperature: 0.7,
         },
       });
+      await recordUsage(TEXT_MODEL(), genaiTokens(res.usageMetadata));
       try {
         return schema.parse(JSON.parse(stripFences(res.text ?? "")));
       } catch (e) {
@@ -65,6 +67,7 @@ export function createGeminiProvider(): MediaProvider {
         config: { responseModalities: [Modality.IMAGE], imageConfig: { aspectRatio: aspect } },
       });
       const part = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+      await recordUsage(IMAGE_MODEL(), genaiTokens(res.usageMetadata), { images: part ? 1 : 0 });
       if (!part?.inlineData?.data) {
         const why = res.candidates?.[0]?.finishReason ?? res.promptFeedback?.blockReason ?? "no image returned";
         throw new Error(`Image generation failed: ${why}`);
@@ -90,6 +93,7 @@ Return JSON: {"score": 0-100, "issues": ["short, concrete problems"]}. Score 70+
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
         },
       });
+      await recordUsage(TTS_MODEL(), genaiTokens(res.usageMetadata), { ttsChars: text.length });
       const data = res.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData?.data;
       if (!data) throw new Error("Speech generation returned no audio");
       // Gemini TTS returns raw 24 kHz 16-bit mono PCM.
