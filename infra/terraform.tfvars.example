@@ -16,6 +16,8 @@ developers = [
 viewers = [
   # "viewer@example.com",
 ]
+# Easier: a private Google Group; add/remove members on groups.google.com.
+viewer_group = "" # e.g. "my-viewers@googlegroups.com"
 
 # Spending cap (defaults shown). Test with dry run first, then set false.
 budget_total_usd    = 200

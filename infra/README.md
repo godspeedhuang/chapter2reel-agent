@@ -29,7 +29,7 @@ flowchart LR
   end
 
   TEAM["Developers: pnpm start:local<br/>own ADC, developers var"]
-  VIEW["Viewers: browser only<br/>viewers var"]
+  VIEW["Viewers (Google Group)<br/>browser only, viewer_group"]
 
   subgraph GCP["GCP project: the-ai-edge-final-project"]
     subgraph SERVING["Serving (us-central1)"]
@@ -140,7 +140,7 @@ it unlinked for weeks, or Google may delete the project's resources.
 | GCS bucket `<project>-chapter2reel-data` | mounted into Cloud Run at `/mnt/data` (`DATA_DIR`). Private; files auto-delete after 60 days |
 | GCS bucket `<project>-chapter2reel-samples` | the demo chapter text. Private, versioned, no TTL, never force-deleted |
 | Developer access (`developers`) | per email: `aiplatform.user` and `serviceusage.serviceUsageConsumer` on the project, `storage.objectViewer` on the samples bucket only. Nothing on the data bucket |
-| Viewer access (`viewers`) | per email: `iap.httpsResourceAccessor` on the Cloud Run service only |
+| Viewer access (`viewer_group`, `viewers`) | the Google Group and each email: `iap.httpsResourceAccessor` on the Cloud Run service only |
 | Artifact Registry `chapter2reel` | keeps the 3 newest images |
 | Cloud Run `chapter2reel` | min **0**, max **1** instance, CPU only during requests, 1 vCPU / 2 GiB, 15-min timeout. IAP on: only the IAP service agent has `run.invoker`; `invoker_members` and `viewers` get `iap.httpsResourceAccessor` |
 | Budget, Pub/Sub topic, function `budget-kill-switch` | the cap above. Function SA: `billing.projectManager` on this project only, plus `serviceusage.serviceUsageConsumer` (Eventarc requires it for the trigger) |
@@ -280,8 +280,13 @@ against the same cap; their output stays in their own `data/`.
 
 ### Viewer access (browser only)
 
-Add the email to `viewers` in `terraform.tfvars`, apply, and (while the
-consent screen is in Testing) add it as a test user. The viewer opens the
+Easiest: add them to the private Google Group set in `viewer_group`
+(groups.google.com > the group > Members; an invite must be accepted
+before it counts). IAP picks up group changes within
+minutes; no Terraform run. Keep the group private (members only, no open
+joining), and publish the consent screen (step 5) so the group alone decides.
+Or list single accounts in `viewers` and apply (while the consent screen is
+in Testing, each also has to be a test user). The viewer opens the
 `service_url`, signs in with that Google account, and uses the app. Nothing to
 install. Everyone shares one project state on the deployed app (one instance,
 one data bucket), so two viewers at once can overwrite each other's run.

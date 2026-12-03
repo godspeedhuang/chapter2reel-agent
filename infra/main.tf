@@ -252,10 +252,15 @@ resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
   member   = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-iap.iam.gserviceaccount.com"
 }
 
-# Who may get past IAP: the owner (invoker_members) and every viewer. No
-# allUsers. Viewers get nothing else (no Vertex, no buckets).
+# Who may get past IAP: the owner (invoker_members), every viewer and the
+# viewer Google Group. No allUsers. Viewers get nothing else (no Vertex, no
+# buckets).
 resource "google_iap_web_cloud_run_service_iam_member" "viewers" {
-  for_each = var.deploy_service ? setunion(var.invoker_members, [for e in var.viewers : "user:${e}"]) : toset([])
+  for_each = var.deploy_service ? setunion(
+    var.invoker_members,
+    [for e in var.viewers : "user:${e}"],
+    var.viewer_group == "" ? [] : ["group:${var.viewer_group}"],
+  ) : toset([])
 
   project                = var.project_id
   location               = var.region

@@ -139,6 +139,12 @@ variable "developers" {
   default     = []
 }
 
+variable "viewer_group" {
+  description = "Google Group (e.g. name@googlegroups.com) whose members may open the deployed app through IAP. Manage who is in it on groups.google.com, no apply needed. Empty = none."
+  type        = string
+  default     = ""
+}
+
 variable "viewers" {
   description = "Google accounts (plain emails) that only open the deployed app in a browser through IAP. No Vertex or bucket access. Real emails only in terraform.tfvars (gitignored)."
   type        = list(string)
