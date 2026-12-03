@@ -12,9 +12,8 @@ AI with a service account, so the app needs **no API keys**.
 ## Architecture
 
 Fully applied on 2026-12-03: Cloud Run runs image `agent:83a043b` behind IAP
-(the URL redirects to Google sign-in). Still to do by the owner: the one-time
-console OAuth steps in step 5 (Auto generate credentials, Publish app) so
-Gmail viewers can sign in.
+with the custom OAuth client `chapter2reel-iap` (step 5), and Gmail sign-in
+works. The consent screen is in Testing, so viewers must also be test users.
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
 once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
@@ -249,27 +248,45 @@ terraform plan -out tfplan && terraform apply tfplan
 terraform output service_url
 ```
 
-**Once, in the console: OAuth client for outside accounts.** IAP's default
-Google-managed OAuth client only admits accounts inside the organization;
-Gmail viewers need a custom client with an External audience, and that can
-only be created in the console (the IAP OAuth Admin API was shut down on
-2026-03-19). Docs:
+**Once: OAuth client for outside accounts** (done 2026-12-03). IAP's default
+Google-managed OAuth client only admits accounts inside the organization, so
+Gmail viewers need a custom client with an External audience. Terraform cannot
+create it (the IAP OAuth Admin API was shut down on 2026-03-19), and the
+Cloud Run console showed no "Auto generate credentials" option, so it was made
+by hand. Docs:
 <https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run>,
 <https://docs.cloud.google.com/iap/docs/custom-oauth-configuration>.
 
-1. Cloud Run > `chapter2reel` > **Security** tab > IAP > edit / configure.
-   When it asks for a consent screen, choose audience **External**, then
-   **Auto generate credentials**. IAP creates the OAuth client and attaches it
-   at project level; no secret is copied anywhere.
-2. Google Auth Platform > **Audience**: while the app is in **Testing**, add
-   every viewer as a test user (up to 100). Or click **Publish app**: with only
-   the basic sign-in scopes it needs no Google review.
+1. **Branding** (Google Auth Platform > Branding): app name `Chapter2Reel`,
+   support and contact email = the owner, audience **External**.
+2. **Audience**: the app stays in **Testing**. Add every viewer under
+   **Test users** (up to 100). "Publish app" needs a homepage and a privacy
+   policy URL; once published, the test-user list is no longer needed and the
+   Google Group alone decides.
+3. **Client** (Google Auth Platform > Clients > Create client): type
+   **Web application**, name `chapter2reel-iap`. Then open it and add the
+   authorized redirect URI
+   `https://iap.googleapis.com/v1/oauth/clientIds/<CLIENT_ID>:handleRedirect`.
+   Keep the client secret private (never in git or chat).
+4. **Attach it to IAP** on the service. In a terminal (zsh); the secret is
+   typed at a hidden prompt and the temp file is deleted right away:
 
-Manual alternative to step 1: create a Web OAuth client with redirect URI
-`https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`, then
-`gcloud iap settings set iap_settings.yaml --project the-ai-edge-final-project --resource-type=cloud-run --region us-central1 --service chapter2reel`
-with `accessSettings.oauthSettings.clientId` / `clientSecret` in the YAML. Keep
-that file out of git and delete it after.
+   ```bash
+   CID=<CLIENT_ID>
+   read -rs "SEC?Client secret: "; echo
+   F=$(mktemp)
+   printf 'accessSettings:\n  oauthSettings:\n    clientId: %s\n    clientSecret: %s\n' "$CID" "$SEC" > "$F"
+   gcloud iap settings set "$F" --project=the-ai-edge-final-project --resource-type=cloud-run --region=us-central1 --service=chapter2reel
+   rm -f "$F"; unset SEC
+   ```
+
+5. **Check**: `gcloud iap settings get --project=the-ai-edge-final-project --resource-type=cloud-run --region=us-central1 --service=chapter2reel`
+   shows `oauthSettings.clientId`, and opening `service_url` signed out
+   redirects to Google sign-in with that `client_id`.
+
+Who gets in, in Testing mode: a viewer must be **both** a test user (step 2)
+and a member of the `viewer_group` Google Group (IAP permission). Either one
+alone gets "access blocked" or 403.
 
 New version: commit, run step 3 again, put the new tag in `image_tag`, apply.
 
