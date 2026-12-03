@@ -60,7 +60,7 @@ flowchart LR
   end
 
   subgraph BILLING["Billing account"]
-    BUDGET["Budget $200<br/>emails at 50/100/150/200"]
+    BUDGET["Budget $200<br/>emails at 5/10/25/50/75/100/125/150/200"]
     BA["Billing link"]
   end
 
@@ -105,7 +105,11 @@ data arrives hours late. So there are three layers:
    cost reaches **$150** it **detaches the billing account from the project**,
    which stops every paid service in it. The $50 gap covers the hours of billing
    lag. Its service account can only unlink billing from this one project.
-3. **Email alerts** at $50 / $100 / $150 / $200.
+3. **Email alerts** to the billing account's admins when actual spend reaches
+   $5, $10, $25, $50, $75, $100, $125, $150 and $200 (`budget_alert_amounts_usd`).
+   Each threshold emails once per budget window, hours after the spend
+   (billing lag). There are no forecast alerts: Google allows them only on
+   monthly/quarterly/yearly budgets, and this one is a custom window.
 
 The budget counts **gross usage** (credits excluded), so leftover trial credit
 can't hide spend: the switch trips at $150 of usage whether credit or your card

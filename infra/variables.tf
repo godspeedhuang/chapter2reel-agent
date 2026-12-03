@@ -60,9 +60,9 @@ variable "budget_total_usd" {
 }
 
 variable "budget_alert_amounts_usd" {
-  description = "Email alerts at these amounts."
+  description = "Email alerts when actual spend reaches these amounts (one threshold rule each). Forecast alerts are not possible: Google allows FORECASTED_SPEND only on calendar-period budgets, and this one is a custom period."
   type        = list(number)
-  default     = [50, 100, 150, 200]
+  default     = [5, 10, 25, 50, 75, 100, 125, 150, 200]
 }
 
 variable "kill_switch_usd" {

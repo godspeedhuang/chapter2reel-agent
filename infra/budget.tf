@@ -2,6 +2,7 @@
 # Spending cap = budget + kill switch.
 #
 # 1. A budget on this project sends email alerts at var.budget_alert_amounts_usd
+#    ($5, $10, $25, $50, $75, $100, $125, $150, $200 of actual spend)
 #    and publishes every cost update (several times a day) to a Pub/Sub topic.
 # 2. A small Cloud Function reads each update. When cost >= var.kill_switch_usd
 #    it detaches the billing account from the project (Google's documented
