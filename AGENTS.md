@@ -41,7 +41,8 @@ Project 2 of 15.071 The AI Edge (MIT, Fall 2026): an agent that turns a web-nove
 ## Known limits
 
 - Everything (agent, JSON tools, critic, images, TTS) runs on Vertex through ADC. On the Free Trial account every Gemini call returns 403 "requires an eligible paid billing account" (text in `global`, images in `us-central1` too; checked 2026-12-02), so the app needs the upgraded billing account, with the budget kill switch in `infra/` in place first.
-- Text models are served from `global` only (`GOOGLE_CLOUD_LOCATION`); images and TTS from `us-central1` (`MEDIA_LOCATION`).
+- Everything runs from `global` (`GOOGLE_CLOUD_LOCATION` for text, `MEDIA_LOCATION` for images and TTS): Gemini 3.x text and image models are not served in `us-central1`.
+- Models are picked for speed (2026-12-03, owner's call: quality matters less): `gemini-3.5-flash-lite` for text and agent, `gemini-3.1-flash-lite-image` for images (about 4 s per image versus 10 s for `gemini-2.5-flash-image`).
 
 ## Git
 

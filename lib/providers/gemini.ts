@@ -5,12 +5,12 @@ import { genaiTokens, recordUsage } from "../usage";
 import type { MediaFile, MediaProvider } from "./types";
 
 // Vertex AI through ADC (gcloud auth application-default login); the org disallows API keys.
-// Images and TTS run in MEDIA_LOCATION (us-central1); text (json + critic) in GOOGLE_CLOUD_LOCATION
-// (global: Gemini text models are global-only).
+// Images and TTS run in MEDIA_LOCATION, text (json + critic) in GOOGLE_CLOUD_LOCATION; both default to global
+// (Gemini 3.x text and image models are served from global only).
 // Model names are env-configurable because Google renames preview models often.
 
-export const TEXT_MODEL = () => process.env.TEXT_MODEL || "gemini-3.5-flash";
-const IMAGE_MODEL = () => process.env.IMAGE_MODEL || "gemini-2.5-flash-image";
+export const TEXT_MODEL = () => process.env.TEXT_MODEL || "gemini-3.5-flash-lite";
+const IMAGE_MODEL = () => process.env.IMAGE_MODEL || "gemini-3.1-flash-lite-image";
 const TTS_MODEL = () => process.env.TTS_MODEL || "gemini-2.5-flash-preview-tts";
 
 function inline(f: MediaFile) {
@@ -31,7 +31,7 @@ function vertex(location: string) {
 }
 
 export function createGeminiProvider(): MediaProvider {
-  const ai = vertex(process.env.MEDIA_LOCATION || "us-central1");
+  const ai = vertex(process.env.MEDIA_LOCATION || "global");
   const textAi = vertex(process.env.GOOGLE_CLOUD_LOCATION || "global");
 
   async function json<T>(prompt: string, schema: z.ZodType<T>, images: MediaFile[] = []): Promise<T> {

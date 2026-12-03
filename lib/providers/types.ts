@@ -28,6 +28,6 @@ export interface MediaProvider {
 
 /** Rough public list prices in USD, used only for the pre-generation estimate. */
 export const PRICE = {
-  imageUsd: 0.04,
+  imageUsd: 0.034,
   ttsUsdPer1kChars: 0.02,
 };

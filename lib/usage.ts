@@ -3,10 +3,13 @@ import type { Usage } from "./types";
 
 // Metered spend: real token counts from Vertex usageMetadata times list prices.
 // USD per 1M tokens, Vertex global standard tier (checked 2026-12-02; Google renames and reprices often).
-// Image models bill output image tokens (about 1290 per 1024px image, so ~$0.039 each); TTS bills audio tokens.
+// Image models bill output image tokens (1120 per 1K image on 3.1 Flash-Lite Image, so ~$0.034 each; checked
+// 2026-12-03); TTS bills audio tokens.
 export const TOKEN_PRICES: Record<string, { input: number; output: number }> = {
   "gemini-3.5-flash": { input: 1.5, output: 9 },
+  "gemini-3.5-flash-lite": { input: 0.3, output: 2.5 },
   "gemini-2.5-flash-image": { input: 0.3, output: 30 },
+  "gemini-3.1-flash-lite-image": { input: 0.25, output: 30 },
   "gemini-2.5-flash-preview-tts": { input: 0.5, output: 10 },
   "gemini-2.5-flash-tts": { input: 0.5, output: 10 },
 };
