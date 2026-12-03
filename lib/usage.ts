@@ -1,0 +1,67 @@
+import { updateProject } from "./store";
+import type { Usage } from "./types";
+
+// Metered spend: real token counts from Vertex usageMetadata times list prices.
+// USD per 1M tokens, Vertex global standard tier (checked 2026-12-02; Google renames and reprices often).
+// Image models bill output image tokens (about 1290 per 1024px image, so ~$0.039 each); TTS bills audio tokens.
+export const TOKEN_PRICES: Record<string, { input: number; output: number }> = {
+  "gemini-3.5-flash": { input: 1.5, output: 9 },
+  "gemini-2.5-flash-image": { input: 0.3, output: 30 },
+  "gemini-2.5-flash-preview-tts": { input: 0.5, output: 10 },
+  "gemini-2.5-flash-tts": { input: 0.5, output: 10 },
+};
+
+export function emptyUsage(): Usage {
+  return { usd: 0, images: 0, ttsChars: 0, models: {} };
+}
+
+export function tokenUsd(model: string, input: number, output: number): number | undefined {
+  const p = TOKEN_PRICES[model];
+  return p && (input * p.input + output * p.output) / 1e6;
+}
+
+/** Add one call to the usage record. Pure, so it can be checked without the store. */
+export function addUsage(
+  u: Usage,
+  model: string,
+  tokens: { input?: number; output?: number },
+  extra: { images?: number; ttsChars?: number } = {},
+): Usage {
+  const input = tokens.input ?? 0;
+  const output = tokens.output ?? 0;
+  const m = (u.models[model] ??= { calls: 0, inputTokens: 0, outputTokens: 0, usd: 0 });
+  m.calls++;
+  m.inputTokens += input;
+  m.outputTokens += output;
+  const usd = tokenUsd(model, input, output);
+  if (usd === undefined) {
+    // Unknown model: keep the tokens, flag it instead of guessing a price. Mock media costs nothing.
+    if (model !== "mock" && !(u.unpriced ??= []).includes(model)) u.unpriced.push(model);
+  } else {
+    m.usd += usd;
+    u.usd += usd;
+  }
+  u.images += extra.images ?? 0;
+  u.ttsChars += extra.ttsChars ?? 0;
+  return u;
+}
+
+/** Record one model call against the current project. Never throws: metering must not break a run. */
+export async function recordUsage(
+  model: string,
+  tokens: { input?: number; output?: number },
+  extra?: { images?: number; ttsChars?: number },
+) {
+  try {
+    await updateProject((p) => {
+      p.usage = addUsage(p.usage ?? emptyUsage(), model, tokens, extra);
+    });
+  } catch (e) {
+    console.warn("usage metering failed", e);
+  }
+}
+
+/** Tokens from a @google/genai usageMetadata. Thinking tokens bill as output. */
+export function genaiTokens(u?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number }) {
+  return { input: u?.promptTokenCount ?? 0, output: (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0) };
+}

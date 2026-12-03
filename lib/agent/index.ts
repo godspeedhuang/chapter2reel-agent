@@ -3,6 +3,7 @@ import { BuiltInAgent, defineTool } from "@copilotkit/runtime/v2";
 import { z } from "zod";
 import { TEXT_MODEL } from "../providers/gemini";
 import * as t from "../tools";
+import { recordUsage } from "../usage";
 
 // Server tools wrap lib/tools. Errors are returned as data so the agent can read the
 // reason and recover instead of the run failing.
@@ -11,6 +12,7 @@ function safe<A>(fn: (a: A) => Promise<unknown>) {
     try {
       return await fn(a);
     } catch (e) {
+      console.error("[tool error]", e);
       return { error: e instanceof Error ? e.message : String(e), next: (await t.getWorkflowPlan()).next_action };
     }
   };
@@ -120,10 +122,41 @@ How you work:
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;
 
+type Model = ReturnType<ReturnType<typeof createVertex>>;
+type Tokens = { inputTokens?: number; outputTokens?: number; reasoningTokens?: number };
+
+// Meters the agent's own LLM calls into the project usage. Object.create keeps the provider
+// class's prototype (and its getters) and overrides only the two call methods.
+function metered(model: Model): Model {
+  const record = (u: Tokens) =>
+    recordUsage(model.modelId, { input: u.inputTokens, output: (u.outputTokens ?? 0) + (u.reasoningTokens ?? 0) });
+  const m: Model = Object.create(model);
+  m.doGenerate = async (opts) => {
+    const r = await model.doGenerate(opts);
+    await record(r.usage);
+    return r;
+  };
+  m.doStream = async (opts) => {
+    const r = await model.doStream(opts);
+    const stream = r.stream.pipeThrough(
+      new TransformStream({
+        transform(part, ctl) {
+          if (part.type === "finish") void record(part.usage);
+          ctl.enqueue(part);
+        },
+      }),
+    );
+    return { ...r, stream };
+  };
+  return m;
+}
+
 // The agent uses TEXT_MODEL on Vertex (ADC, GOOGLE_CLOUD_LOCATION). AGENT_MODEL optionally overrides the model id.
 function agentModel() {
-  return createVertex({ project: process.env.GOOGLE_CLOUD_PROJECT, location: process.env.GOOGLE_CLOUD_LOCATION || "global" })(
-    process.env.AGENT_MODEL || TEXT_MODEL(),
+  return metered(
+    createVertex({ project: process.env.GOOGLE_CLOUD_PROJECT, location: process.env.GOOGLE_CLOUD_LOCATION || "global" })(
+      process.env.AGENT_MODEL || TEXT_MODEL(),
+    ),
   );
 }
 

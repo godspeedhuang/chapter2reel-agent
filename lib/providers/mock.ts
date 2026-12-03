@@ -1,4 +1,5 @@
 import { hashString, placeholderPng, silentWav } from "../media/encode";
+import { recordUsage } from "../usage";
 import type { MediaProvider } from "./types";
 
 // No network calls. Images are seeded gradients, speech is silence sized to the text,
@@ -9,6 +10,7 @@ export const mockProvider: MediaProvider = {
     return req.schema.parse(req.mock());
   },
   async image({ prompt, aspect, label }) {
+    await recordUsage("mock", {}, { images: 1 });
     const [w, h] = aspect === "9:16" ? [540, 960] : [960, 540];
     return { mime: "image/png", data: placeholderPng(w, h, label + prompt) };
   },
@@ -21,6 +23,7 @@ export const mockProvider: MediaProvider = {
     };
   },
   async speech({ text }) {
+    await recordUsage("mock", {}, { ttsChars: text.length });
     const words = text.trim().split(/\s+/).length;
     const durationSec = Math.max(1.2, words / 2.6);
     return { wav: silentWav(durationSec), durationSec };

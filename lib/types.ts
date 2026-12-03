@@ -77,6 +77,17 @@ export interface CostEstimate {
   notes: string;
 }
 
+/** Metered spend for this project, from real API responses. Survives reloads with project.json. */
+export interface Usage {
+  /** Actual spend in USD: metered tokens times list prices. Cloud Billing reports hours later. */
+  usd: number;
+  images: number;
+  ttsChars: number;
+  models: Record<string, { calls: number; inputTokens: number; outputTokens: number; usd: number }>;
+  /** Models with tokens but no known price (their spend is missing from usd). */
+  unpriced?: string[];
+}
+
 export interface Project {
   id: string;
   createdAt: string;
@@ -88,6 +99,7 @@ export interface Project {
   shots: Shot[];
   gates: Record<GateId, { approved: boolean; at?: string; note?: string }>;
   cost?: CostEstimate;
+  usage?: Usage;
   narratorVoice?: string;
   video?: string;
   /** Short log of what the agent did, newest last. Shown in the UI. */
