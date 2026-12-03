@@ -181,6 +181,18 @@ gcloud functions logs read budget-kill-switch --region us-central1 --limit 10
 Then set `kill_switch_dry_run = false`, run `terraform apply` again, and
 **only now** upgrade the account if you still want to.
 
+Status: the dry-run test passed on 2026-12-03 (the log showed `DRY_RUN: would
+detach billing account ...` and billing stayed enabled), and the switch was
+then set live. The function's role cannot read billing info, so the log also
+shows "Could not read billing info ... assuming billing is enabled"; that is
+expected. The detach call itself cannot be tested without really cutting
+billing.
+
+To re-test later without cutting billing: set `kill_switch_dry_run = true`,
+apply, publish the fake notification above, check the log, then set it back to
+`false` and apply. With the switch live, only publish amounts below
+`kill_switch_usd`.
+
 ### 3. Build and push the image
 
 ```bash
