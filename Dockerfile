@@ -1,4 +1,5 @@
-# Container for Cloud Run (see infra/README.md). Build from this folder:
+# Container for Cloud Run (see infra/README.md). Built with Cloud Build by
+# infra/scripts/build-image.sh from the committed HEAD. Local build:
 #   docker build --platform linux/amd64 -t <image> .
 FROM node:22-slim AS deps
 WORKDIR /app

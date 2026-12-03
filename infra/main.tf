@@ -138,8 +138,8 @@ resource "google_secret_manager_secret_iam_member" "agent_app" {
 }
 
 # ---------------------------------------------------------------------------
-# Cloud Run: behind IAP (Google sign-in; only invoker_members and viewers get
-# in), scale to zero, at most
+# Cloud Run: behind IAP (Google sign-in; only invoker_members, viewers and
+# viewer_group get in), scale to zero, at most
 # var.max_instances, CPU only during requests
 # ---------------------------------------------------------------------------
 resource "google_cloud_run_v2_service" "agent" {

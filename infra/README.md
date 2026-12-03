@@ -11,9 +11,11 @@ AI with a service account, so the app needs **no API keys**.
 
 ## Architecture
 
-Fully applied on 2026-12-03: Cloud Run runs image `agent:83a043b` behind IAP
+Status on 2026-12-03: applied. Cloud Run runs image `agent:83a043b` behind IAP
 with the custom OAuth client `chapter2reel-iap` (step 5), and Gmail sign-in
 works. The consent screen is in Testing, so viewers must also be test users.
+The kill switch is live (`kill_switch_dry_run = false`). Still open: the Vertex
+quota caps (step 6, `vertex_quota_caps` is empty).
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
 once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
@@ -48,7 +50,7 @@ flowchart LR
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
       MEDIA["Image + TTS<br/>global"]
-      QUOTA["Quota overrides<br/>vertex_quota_caps"]
+      QUOTA["Quota overrides<br/>Veo blocked at 0/min"]
     end
     subgraph GUARDS["Cost guards"]
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
@@ -80,8 +82,6 @@ flowchart LR
   TEAM -- "ADC calls<br/>(aiplatform.user)" --> MEDIA
   TEAM -- "read chapter<br/>(storage.objectViewer)" --> SAMPLES
   SM -. "secret env (opt.)" .-> RUN
-  QUOTA -. "caps requests" .-> MEDIA
-  QUOTA -. "caps requests" .-> TEXT
   BUDGET -- "cost updates" --> TOPIC
   TOPIC -- "trigger" --> FN
   SRC -- "code zip" --> FN
@@ -120,18 +120,19 @@ it unlinked for weeks, or Google may delete the project's resources.
 
 - **No keys at all on GCP.** The org policy blocks API keys, and Cloud Run and
   the function use service accounts with only the roles they need.
-- **Cloud Run is behind IAP.** Only accounts in `invoker_members` and
-  `viewers` get past Google sign-in; there is no public option.
+- **Cloud Run is behind IAP.** Only accounts in `invoker_members`, `viewers`
+  and the `viewer_group` Google Group get past Google sign-in; there is no
+  public option.
 - **Secrets never touch Terraform.** If you ever need one, add its name to
   `secret_env`; Terraform makes an empty Secret Manager slot and you add the
   value with `gcloud secrets versions add` (step 4).
 - **`.env*`, `terraform.tfvars` and state are gitignored** and kept out of the
   Docker image.
-- **Secret scan on every commit and push.** gitleaks runs as a pre-commit hook
-  and in GitHub Actions (repo root: `.pre-commit-config.yaml`,
-  `.github/workflows/secret-scan.yml`). One-time setup:
-  `brew install pre-commit && pre-commit install` from the repo root.
-  If a key ever is committed: revoke it first, then clean history.
+- **Secret scan.** The repo root has the gitleaks config (`.gitleaks.toml`).
+  The pre-commit hook and the GitHub Actions workflow are not in the repo yet,
+  so scan by hand before a push: `gitleaks git .` (install with
+  `brew install gitleaks`). If a key ever is committed: revoke it first, then
+  clean history.
 
 ## What it creates
 
@@ -345,35 +346,31 @@ apply), but the group is easier.
   Its log line "Could not read billing info ... assuming billing is enabled" is
   expected; the role cannot read billing info.
 
-### 6. Set the Vertex quota caps
+### 6. Vertex quota caps
 
-List the Vertex quotas for each model and region (the ids and names change
-between model generations):
+Quotas are the only instant brake (over the limit, calls get 429 at once;
+billing data lags by hours). What the project allows, checked 2026-12-03:
+
+| Model (all `global`) | Per-project quota | Set here |
+| --- | --- | --- |
+| `gemini-3.5-flash-lite` (text, agent) | none (Dynamic Shared Quota) | nothing possible |
+| `gemini-3.1-flash-lite-image` (images) | none (Dynamic Shared Quota) | nothing possible |
+| `gemini-2.5-flash-preview-tts` (voice) | 10 requests/min by default | left at 10 |
+| Veo 3.1, fast, lite (`us-central1`) | 50 requests/min by default | **0**: the app never uses video |
+
+So for text and images the limits are the app's cost gate, `max_instances = 1`
+and the kill switch. The Veo block is in `vertex_quota_caps` in
+`terraform.tfvars`; apply it with `terraform plan -out tfplan && terraform apply tfplan`,
+then check under *IAM & Admin > Quotas*. Lowering a quota may take a few
+minutes to show.
+
+To look again (ids change between model generations):
 
 ```bash
 gcloud beta quotas info list --service=aiplatform.googleapis.com \
-  --project=the-ai-edge-final-project --format=json > vertex-quotas.json
-grep -n -i -E 'generate_content|gemini-3.5-flash|gemini-2.5-flash-image|tts' vertex-quotas.json | head -50
+  --project=the-ai-edge-final-project --format=json > /tmp/vertex-quotas.json
+grep -n -i -E 'gemini-3.5-flash-lite|gemini-3.1-flash-lite-image|tts|veo' /tmp/vertex-quotas.json | head -50
 ```
-
-For each matching quota, note its `quotaId` and the dimensions it is split by
-(`region`, `base_model`, …), then add entries to `terraform.tfvars`:
-
-```hcl
-vertex_quota_caps = [
-  {
-    name       = "image-rpm"
-    quota_id   = "<quotaId from the list>"
-    dimensions = { region = "us-central1", base_model = "gemini-2.5-flash-image" }
-    value      = 5          # requests per minute
-  },
-  # same for gemini-2.5-flash-preview-tts (us-central1) and gemini-3.5-flash (global)
-]
-```
-
-`terraform apply`, then check under *IAM & Admin → Quotas*. If a model has no
-per-project quota (Gemini models on Dynamic Shared Quota don't), the kill
-switch, `max_instances = 1` and the app's own cost gate are the limits for it.
 
 ### 7. Demo chapter upload
 
