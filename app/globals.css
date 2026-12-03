@@ -7,6 +7,8 @@
   --text: #e7e9ee;
   --muted: #9aa3b2;
   --accent: #f0a35e;
+  /* Theme color under a name CopilotKit does not redefine, for components inside the chat. */
+  --brand: #f0a35e;
 }
 
 html,
