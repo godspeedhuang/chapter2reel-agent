@@ -1,0 +1,153 @@
+// Baseline comparison for the storyboard step: the old one-call prompt vs the two-step adaptation.
+// Text calls only (about 8 Gemini flash-lite calls per chapter, a few cents). No images, voice or video.
+//   pnpm tsx --env-file-if-exists=.env.local scripts/compare-storyboard.ts            (demo chapter)
+//   pnpm tsx --env-file-if-exists=.env.local scripts/compare-storyboard.ts path/to/chapter.json ...
+// Writes data/eval/storyboard-compare.md (a table for the deck) and .json (raw output).
+import fs from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { inSource, norm, shotSeconds } from "../lib/adapt/checks";
+import { getPreset, guessPreset } from "../lib/presets";
+import { getProvider } from "../lib/providers";
+import { DATA_DIR, loadProject } from "../lib/store";
+import * as t from "../lib/tools";
+import type { Project, Shot } from "../lib/types";
+
+// The storyboard prompt on main before the adaptation layer (commit ea2e889), kept verbatim as the baseline.
+function baselinePrompt(p: Project, targetShots: number) {
+  const cast = p.characters.map((c) => `- ${c.id} (${c.name}, ${c.role}); states: ${c.states.map((s) => s.id).join(", ")}`).join("\n");
+  return `You are the storyboard artist for a vertical (9:16) anime motion comic of about 60 to 90 seconds.
+Turn the chapter into exactly ${targetShots} shots that tell its core story beat with a clear hook at the start and a cliffhanger or emotional beat at the end.
+
+Rules for each shot:
+- id: "S01", "S02", ...
+- scene: a short location label; reuse the exact same label for shots in the same place.
+- visual: what we see (composition, action, expression, lighting, background). Do NOT describe faces, hair or clothing; those come from the reference sheets.
+- camera: shot size and movement, e.g. "close-up, slow push in", "wide establishing shot, slow pan right".
+- narration: 1 or 2 short sentences of voice-over, in English, in the novel's voice. Can be "" if the dialogue carries the shot.
+- dialogue: only lines that are in the chapter (lightly trimmed). speaker must be a character id from the cast.
+- characters: ids on screen, as "id" or "id:stateId" for a non-default state. Use only ids from the cast. Can be empty.
+- sceneBreak: true when the location or time changes from the previous shot.
+- durationSec: 4 to 10.
+Keep the total spoken text under about 180 words.
+
+Cast:
+${cast}
+
+Chapter "${p.chapter?.chapterTitle}" from "${p.chapter?.title}":
+"""
+${p.chapter?.text}
+"""`;
+}
+
+const BaselineOut = z.object({
+  shots: z.array(z.object({ id: z.string(), scene: z.string(), visual: z.string(), camera: z.string(), narration: z.string(), dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })), characters: z.array(z.string()), sceneBreak: z.boolean(), durationSec: z.number() })).min(3).max(14),
+});
+
+// The same blind judge for both versions. It sees only the shot list, not which method made it.
+const JudgeOut = z.object({
+  hook: z.number(), cliffhanger: z.number(), clarity: z.number(), faithful: z.number(), nextEpisode: z.number(), reason: z.string(),
+});
+function judgePrompt(p: Project, shots: Shot[]) {
+  const list = shots.map((s) => `${s.id} [${s.camera}] ${s.visual}${s.overlay ? ` | ON SCREEN: ${s.overlay}` : ""}${s.narration ? ` | VO: ${s.narration}` : ""}${s.dialogue.map((d) => ` | ${d.speaker}: ${d.line}`).join("")}`).join("\n");
+  return `You are a development editor at a vertical short-drama platform (episodes of about 60 seconds; viewers swipe away within 3 seconds if nothing happens).
+Score this storyboard of an episode adapted from the chapter below. Each score is 0 to 10.
+- hook: do the first 3 seconds (shot 1) grab a viewer who knows nothing?
+- cliffhanger: does the last shot stop on a peak that makes you want the next episode?
+- clarity: can a first-time viewer follow who wants what?
+- faithful: does it keep the chapter's characters, events and voice?
+- nextEpisode: overall, would you watch episode 2?
+reason: two sentences.
+
+Storyboard:
+${list}
+
+Chapter:
+"""
+${p.chapter?.text}
+"""`;
+}
+
+function metrics(shots: Shot[], text: string) {
+  const src = norm(text);
+  const words = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
+  const lines = shots.flatMap((s) => s.dialogue);
+  const narr = shots.reduce((n, s) => n + words(s.narration), 0);
+  const spoken = narr + lines.reduce((n, d) => n + words(d.line), 0);
+  return {
+    shots: shots.length,
+    estSec: Math.round(shots.reduce((t, s) => t + shotSeconds(s), 0)),
+    narrationShare: spoken ? Math.round((100 * narr) / spoken) : 0,
+    dialogueFromSource: lines.length ? Math.round((100 * lines.filter((d) => inSource(d.line, src)).length) / lines.length) : 100,
+    cast: new Set(shots.flatMap((s) => s.characters.map((c) => c.split(":")[0]))).size,
+  };
+}
+
+async function runChapter(file?: string) {
+  if (file) {
+    const c = JSON.parse(await fs.readFile(file, "utf8"));
+    await t.loadChapter({ text: c.text, title: c.title });
+  } else await t.loadChapter({});
+  await t.extractCharacters();
+  await t.recordGate("characters", true);
+  const p = await loadProject();
+  const text = p.chapter!.text;
+  const provider = getProvider();
+  const n = 8;
+
+  const base = await provider.json({ task: "baseline_storyboard", prompt: baselinePrompt(p, n), schema: BaselineOut, mock: () => ({ shots: [] }) as never });
+  const baseShots = base.shots as Shot[];
+
+  const adapted = await t.writeStoryboard({ targetShots: n });
+  const after = await loadProject();
+  const preset = getPreset(after.presetId) ?? guessPreset(text);
+
+  const judge = (shots: Shot[]) => provider.json({ task: "judge_storyboard", prompt: judgePrompt(after, shots), schema: JudgeOut, mock: () => ({ hook: 0, cliffhanger: 0, clarity: 0, faithful: 0, nextEpisode: 0, reason: "mock" }) });
+  // Blind order: judge the two lists in separate calls.
+  const [jb, ja] = await Promise.all([judge(baseShots), judge(after.shots)]);
+
+  return {
+    chapter: `${p.chapter!.title}: ${p.chapter!.chapterTitle}`,
+    preset: preset.name,
+    baseline: { metrics: metrics(baseShots, text), judge: jb, shots: baseShots },
+    adapted: { metrics: metrics(after.shots, text), judge: ja, checks: after.adaptation?.checks, episodes: adapted.episodes, beats: after.adaptation?.beats, log: after.adaptation?.log, shots: after.shots },
+  };
+}
+
+async function main() {
+  const files = process.argv.slice(2);
+  const results = [];
+  for (const f of files.length ? files : [undefined]) results.push(await runChapter(f));
+
+  const row = (label: string, b: string | number, a: string | number) => `| ${label} | ${b} | ${a} |`;
+  const md: string[] = ["# Storyboard: one-call baseline vs two-step adaptation", "", `Generated ${new Date().toISOString().slice(0, 16)} by scripts/compare-storyboard.ts. Judge scores are 0 to 10 from a blind LLM judge (same model, separate calls).`, ""];
+  for (const r of results) {
+    const b = r.baseline, a = r.adapted;
+    const passed = a.checks ? `${a.checks.filter((c) => c.passed).length}/${a.checks.length}` : "n/a";
+    md.push(`## ${r.chapter} (preset: ${r.preset})`, "", "| | Baseline (one call) | Adaptation (beats, then shots) |", "|---|---|---|",
+      row("Judge: hook in first 3 s", b.judge.hook, a.judge.hook),
+      row("Judge: cliffhanger at the end", b.judge.cliffhanger, a.judge.cliffhanger),
+      row("Judge: clarity", b.judge.clarity, a.judge.clarity),
+      row("Judge: faithful to the chapter", b.judge.faithful, a.judge.faithful),
+      row("Judge: would watch episode 2", b.judge.nextEpisode, a.judge.nextEpisode),
+      row("Estimated runtime (s)", b.metrics.estSec, a.metrics.estSec),
+      row("Narration share of spoken words (%)", b.metrics.narrationShare, a.metrics.narrationShare),
+      row("Dialogue lines found in the chapter (%)", b.metrics.dialogueFromSource, a.metrics.dialogueFromSource),
+      row("Characters on screen", b.metrics.cast, a.metrics.cast),
+      row("Short-drama checks passed", "not checked", passed),
+      "", `Episode plan: ${a.episodes.map((e) => `Ep ${e.n} "${e.title}"`).join(", ")}`, "",
+      `Judge on baseline: ${b.judge.reason}`, "", `Judge on adaptation: ${a.judge.reason}`, "",
+      "Adaptation log:", ...(a.log ?? []).map((l) => `- ${l.op}: ${l.what} (${l.why})`), "");
+  }
+  const dir = path.join(DATA_DIR, "eval");
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, "storyboard-compare.md"), md.join("\n"));
+  await fs.writeFile(path.join(dir, "storyboard-compare.json"), JSON.stringify(results, null, 2));
+  console.log(md.join("\n"));
+  console.log(`\nSaved ${path.join(dir, "storyboard-compare.md")}`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

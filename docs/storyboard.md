@@ -59,7 +59,8 @@ Music follows beats, not shots: each beat names a music role, consecutive shots 
 
 ## Evaluation plan
 
-- Baseline: the old one-call prompt (git history) vs the two-step adaptation, same model, one chapter per preset.
+- `pnpm tsx --env-file-if-exists=.env.local scripts/compare-storyboard.ts [chapter.json ...]` runs the old one-call prompt (kept verbatim in the script) and the two-step adaptation on the same chapter, scores both with the same blind LLM judge, and writes `data/eval/storyboard-compare.md`. Text calls only, a few cents per chapter.
+- Baseline: the old one-call prompt vs the two-step adaptation, same model, one chapter per preset.
 - Automatic: pass rate of every check, per preset.
 - Blind human rating: which version makes you want the next episode; does the music fit.
 - Failure modes to show: a chapter with no conflict (forced hook), mixed genres (wrong preset), dialogue-heavy chapters that overrun 70 s.

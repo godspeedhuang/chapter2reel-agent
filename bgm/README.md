@@ -29,7 +29,7 @@ Target: 5 presets x 5 roles x 1 to 2 tracks, about 25 to 50 short files. Start w
 
 `pnpm tsx scripts/bgm-prompts.ts` prints one music prompt per preset and role, taken from each preset's `music.cues`.
 
-1. **Generate (Lyria on Vertex AI):** paste each prompt into Lyria, pick the best take, save it under the path above. Ask the owner before any paid batch (AGENTS.md cost rules). Record `"source": "Lyria (Vertex AI), <date>"`.
+1. **Generate (Lyria on Vertex AI), one command:** `pnpm tsx --env-file-if-exists=.env.local scripts/bgm-generate.ts cultivation` prints the 5 prompts and a cost estimate; add `--yes` to generate the clips and update `library.json`. Check Lyria pricing first and ask the owner before any paid batch (AGENTS.md cost rules).
 2. **Curate (royalty-free):** search a royalty-free music library with the same prompt words. Only use tracks whose license allows use in a public video without payment, and record the license for every file.
 
 Do not commit audio whose license does not allow redistribution in a public repo; keep it in the samples bucket instead and point `BGM_DIR` at a local copy.
