@@ -5,8 +5,8 @@ import type { CueRole, Project } from "../types";
 
 // Background music follows the beats, not the shots: consecutive shots whose beats ask for the
 // same music role share one segment, so a 60 s episode has 2 to 4 music changes at beat boundaries.
-// Tracks come from a curated library (bgm/library.json): built once offline (Lyria or royalty-free
-// picks), retrieved at run time, so a run costs nothing and is reproducible. See bgm/README.md.
+// Where tracks come from is pluggable (lib/media/music-sources.ts): the local library (bgm/library.json),
+// then an online catalog (Jamendo) for roles the library does not cover. See bgm/README.md.
 
 export interface BgmTrack {
   id: string;
@@ -18,6 +18,8 @@ export interface BgmTrack {
   bpm?: number;
   source: string;
   license: string;
+  /** Absolute path for tracks outside the library folder (for example cached from an online source). */
+  absPath?: string;
 }
 
 export interface MusicSegment {
@@ -26,6 +28,8 @@ export interface MusicSegment {
   end: number;
   file: string;
   trackId: string;
+  /** Who made it and under what license, for the credits. */
+  credit: string;
   /** Play once (stinger) instead of looping. */
   oneShot: boolean;
   gainDb: number;
@@ -92,7 +96,7 @@ export function planMusic(p: Project, durations: number[], library: BgmTrack[]):
     // Silence before the stinger: the cut lands on the peak.
     const start = oneShot ? Math.min(g.end - 0.5, g.start + preset.music.preCliffSilenceSec) : g.start;
     const lift = g.role === "hook" || g.role === "payoff" ? 4 : 0;
-    segments.push({ role: g.role, start, end: g.end, file: path.join(bgmDir(), track.file), trackId: track.id, oneShot, gainDb: preset.music.bedDb + lift });
+    segments.push({ role: g.role, start, end: g.end, file: track.absPath ?? path.join(bgmDir(), track.file), trackId: track.id, credit: `${track.source} (${track.license})`, oneShot, gainDb: preset.music.bedDb + lift });
   });
   return segments;
 }

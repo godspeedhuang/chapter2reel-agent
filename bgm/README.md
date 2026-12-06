@@ -2,7 +2,13 @@
 
 `lib/media/bgm.ts` lays music under the voice when it composes the video. Music follows the storyboard's beats: each beat asks for a role (`hook`, `build`, `tension`, `payoff`, `cliffhanger`), consecutive shots with the same role share one segment, and the cliffhanger gets a stinger after a short silence (length set per genre preset). Music ducks under speech (sidechain compression) and fades at segment edges.
 
-The library is built once, offline, and only retrieved at run time. A run therefore costs nothing extra and gives the same music for the same project.
+Where tracks come from is pluggable (`lib/media/music-sources.ts`, `BGM_SOURCES=library,jamendo` by default). Each source fills the music roles the previous one left empty:
+
+1. **library**: this folder (`library.json` plus audio files). Built once, offline, retrieved at run time.
+2. **jamendo**: free Creative Commons music from the Jamendo API, searched by genre tags and tempo for each role, downloaded once to `DATA_DIR/bgm-cache/`. Needs `JAMENDO_CLIENT_ID` (free at devportal.jamendo.com); without it the source is skipped. Many tracks are non-commercial (CC BY-NC), fine for the course demo; the credits are written to the project log after compose.
+3. **a paid catalog** plugs in the same way: implement `MusicSource` (search by tags and role, download, return a track with source and license) and add it to `BGM_SOURCES`.
+
+No source, no music: the video keeps the voice only.
 
 ## Layout
 

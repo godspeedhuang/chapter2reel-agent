@@ -5,7 +5,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { projectDir, resolveInProject } from "../store";
 import type { Project, Shot } from "../types";
-import { loadLibrary, musicMixArgs, planMusic } from "./bgm";
+import { musicMixArgs, planMusic } from "./bgm";
+import { loadTracks } from "./music-sources";
 
 // FFmpeg runs with fixed arguments built from the storyboard. The agent never writes commands.
 
@@ -113,14 +114,14 @@ export async function composeVideo(p: Project) {
   await run(bin, ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", joined]);
 
   // Background music under the voice, planned from the beats (skipped when the library is empty).
-  let music: { role: string; track: string; start: number; end: number }[] = [];
-  const segments = planMusic(p, p.shots.map(clipSeconds), await loadLibrary());
+  let music: { role: string; track: string; start: number; end: number; credit: string }[] = [];
+  const segments = planMusic(p, p.shots.map(clipSeconds), await loadTracks(p));
   if (segments.length) {
     const withMusic = path.join(work, "joined-music.mp4");
     try {
       await run(bin, musicMixArgs(joined, segments, withMusic), { maxBuffer: 1 << 24 });
       await fs.rename(withMusic, joined);
-      music = segments.map((s) => ({ role: s.role, track: s.trackId, start: +s.start.toFixed(1), end: +s.end.toFixed(1) }));
+      music = segments.map((s) => ({ role: s.role, track: s.trackId, start: +s.start.toFixed(1), end: +s.end.toFixed(1), credit: s.credit }));
     } catch (e) {
       console.warn("Music mix failed, keeping voice only:", (e as Error).message.slice(0, 300));
     }
