@@ -40,12 +40,14 @@ async function main() {
   await fs.mkdir(path.join(dir, preset.id), { recursive: true });
 
   for (const [role, prompt] of roles) {
-    const res = await client.request<{ predictions?: { bytesBase64Encoded?: string; mimeType?: string }[] }>({
+    const res = await client.request<{ predictions?: { audioContent?: string; bytesBase64Encoded?: string; mimeType?: string }[] }>({
       url,
       method: "POST",
       data: { instances: [{ prompt: `${prompt}, instrumental`, negative_prompt: "vocals, singing, speech, lyrics" }], parameters: { sample_count: 1 } },
     });
-    const audio = res.data.predictions?.[0]?.bytesBase64Encoded;
+    // The Lyria API reference documents audioContent; keep bytesBase64Encoded (the Imagen-style field) as a fallback.
+    const pred = res.data.predictions?.[0];
+    const audio = pred?.audioContent ?? pred?.bytesBase64Encoded;
     // Stop on the first failure (billing, quota or a changed API); do not retry around it.
     if (!audio) throw new Error(`No audio returned for ${role}: ${JSON.stringify(res.data).slice(0, 300)}`);
     const file = `${preset.id}/${role}-lyria.wav`;
