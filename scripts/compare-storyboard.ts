@@ -1,5 +1,5 @@
-// Baseline comparison for the storyboard step: the original prompt vs the guided writer plus editor agent.
-// Text calls only (about 6 Gemini flash-lite calls per chapter, a few cents). No images, voice or video.
+// Baseline comparison for the storyboard step: the original prompt vs the writer with short-drama guidance.
+// Text calls only (about 5 Gemini flash-lite calls per chapter, a few cents). No images, voice or video.
 //   pnpm tsx --env-file-if-exists=.env.local scripts/compare-storyboard.ts            (demo chapter)
 //   pnpm tsx --env-file-if-exists=.env.local scripts/compare-storyboard.ts path/to/chapter.json ...
 // Writes data/eval/storyboard-compare.md (a table for the deck) and .json (raw output).
@@ -110,7 +110,7 @@ async function runChapter(file?: string) {
     chapter: `${p.chapter!.title}: ${p.chapter!.chapterTitle}`,
     preset: preset.name,
     baseline: { metrics: metrics(baseShots, text), judge: jb, shots: baseShots },
-    adapted: { metrics: metrics(after.shots, text), judge: ja, checks: after.adaptation?.checks, editorNotes: after.adaptation?.editorNotes, revised: after.adaptation?.revised, episodes: adapted.episodes, beats: after.adaptation?.beats, log: after.adaptation?.log, shots: after.shots },
+    adapted: { metrics: metrics(after.shots, text), judge: ja, checks: after.adaptation?.checks, card: after.adaptation?.card, episodes: adapted.episodes, beats: after.adaptation?.beats, log: after.adaptation?.log, shots: after.shots },
   };
 }
 
@@ -120,11 +120,11 @@ async function main() {
   for (const f of files.length ? files : [undefined]) results.push(await runChapter(f));
 
   const row = (label: string, b: string | number, a: string | number) => `| ${label} | ${b} | ${a} |`;
-  const md: string[] = ["# Storyboard: original prompt vs short-drama guidance and editor agent", "", `Generated ${new Date().toISOString().slice(0, 16)} by scripts/compare-storyboard.ts. Judge scores are 0 to 10 from a blind LLM judge (same model, separate calls).`, ""];
+  const md: string[] = ["# Storyboard: original prompt vs short-drama guidance", "", `Generated ${new Date().toISOString().slice(0, 16)} by scripts/compare-storyboard.ts. Judge scores are 0 to 10 from a blind LLM judge (same model, separate calls).`, ""];
   for (const r of results) {
     const b = r.baseline, a = r.adapted;
     const passed = a.checks ? `${a.checks.filter((c) => c.passed).length}/${a.checks.length}` : "n/a";
-    md.push(`## ${r.chapter} (preset: ${r.preset})`, "", "| | Baseline (original prompt) | With short-drama guidance and editor agent |", "|---|---|---|",
+    md.push(`## ${r.chapter} (preset: ${r.preset})`, "", "| | Baseline (original prompt) | With short-drama guidance |", "|---|---|---|",
       row("Judge: hook in first 3 s", b.judge.hook, a.judge.hook),
       row("Judge: cliffhanger at the end", b.judge.cliffhanger, a.judge.cliffhanger),
       row("Judge: clarity", b.judge.clarity, a.judge.clarity),
@@ -135,7 +135,7 @@ async function main() {
       row("Dialogue lines found in the chapter (%)", b.metrics.dialogueFromSource, a.metrics.dialogueFromSource),
       row("Characters on screen", b.metrics.cast, a.metrics.cast),
       row("Measured hints satisfied", "not measured", passed),
-      row("Editor-agent notes on the first draft", "none (no editor)", `${a.editorNotes?.length ?? 0}${a.revised ? ", revised once" : ""}`),
+      row("Decision card for the reviewer", "none", a.card ? `yes, ${a.card.alternatives.length} other cut(s)` : "no"),
       "", `Episode plan: ${a.episodes.map((e) => `Ep ${e.n} "${e.title}"`).join(", ")}`, "",
       `Judge on baseline: ${b.judge.reason}`, "", `Judge on adaptation: ${a.judge.reason}`, "",
       "Adaptation log:", ...(a.log ?? []).map((l) => `- ${l.op}: ${l.what} (${l.why})`), "");

@@ -4,15 +4,14 @@ Owner: Erich. Code: `lib/adapt/brief.ts` (guidance and direction), `storyboardPr
 
 ## What changed, and what did not
 
-The pipeline is the same: load chapter, characters (gate), sheets, storyboard (gate), cost (gate), render, voice, compose. The storyboard step still takes the chapter and the approved cast and returns shots. Only how it writes them changed:
+The pipeline is the same: load chapter, characters (gate), sheets, storyboard (gate), cost (gate), render, voice, compose. The storyboard step still takes the chapter and the approved cast and returns shots. Two roles now work inside it, kept separate:
 
-1. **The writer drafts with a short-drama editor's knowledge** (`SHORT_DRAMA_GUIDE`) and the editor's **direction** (three dials). It returns the episode plan for the chapter, the beats of episode 1, an adaptation log for the author, and the shots (now with an explicit shot size).
-2. **A short-drama editor agent reviews the draft**, with the code measurements as facts, and writes at most 5 notes from the viewer's side ("I would swipe here because...").
-3. **The writer revises once** if the editor asks for it. No loop, no forced rewrite.
+1. **The writer** drafts with a short-drama editor's knowledge (`SHORT_DRAMA_GUIDE`) and the editor's **direction** (three dials). It returns the episode plan for the chapter, the beats of episode 1, an adaptation log for the author, and the shots (now with an explicit shot size).
+2. **The story editor** does not rewrite. It turns the draft into a **decision card** for the people who decide: a one-line logline; how it opens, pays off and ends; where viewers might swipe; what changed from the book (the author's check); and 2 or 3 other cuts (each a set of dials plus how this episode would change).
 
-The human editor sees the notes, the hints and the adaptation log at the existing storyboard gate. No new human step. Cost: two or three text calls instead of one, a few cents.
+At the existing storyboard gate the reviewer reads the card, not the shot list, and answers with one of three things: approve, pick another cut by number (`choose_alternative`), or write a note (`write_storyboard` with the note). No new human step. Cost: two text calls instead of one, a few cents.
 
-Guidance, not rules: the model decides how to apply it. The only firm limits are about 60 seconds, only approved characters, and invented material marked.
+Guidance, not rules: the writer decides how to apply it. The only firm limits are about 60 seconds, only approved characters, and invented material marked.
 
 ## Business framing
 
@@ -38,7 +37,7 @@ Each dial becomes a few sentences of direction in the prompt. For "thrill", a ch
 
 ## Measurements (hints)
 
-Runtime, hook first, cliffhanger last, intensity range, shot-size variety, cast size, beats sourced, dialogue from the chapter, narration share against the audience's target, shots in beats, and the genre reference check. They go to the editor agent as facts and to the human editor as hints. None of them forces a rewrite.
+Runtime, hook first, cliffhanger last, intensity range, shot-size variety, cast size, beats sourced, dialogue from the chapter, narration share against the audience's target, shots in beats, and the genre reference check. They go to the story editor as facts (so its risks are grounded) and to the reviewer as hints. None of them forces a rewrite.
 
 ## Genre references
 
@@ -46,10 +45,14 @@ Runtime, hook first, cliffhanger last, intensity range, shot-size variety, cast 
 
 ## Music
 
-Music follows beats: each beat names a music role, consecutive shots with the same role share a segment, the cliffhanger stinger comes after a short silence, music ducks under speech. Tracks come from `bgm/library.json` (built offline, see `bgm/README.md`; `scripts/bgm-generate.ts` fills it with Lyria). An empty library means voice only.
+Music follows beats: each beat names a music role, consecutive shots with the same role share a segment, the cliffhanger stinger comes after a short silence, music ducks under speech. Tracks come from pluggable sources (`lib/media/music-sources.ts`): the local library (`bgm/library.json`, filled offline, for example with `scripts/bgm-generate.ts` and Lyria), then Jamendo's free Creative Commons catalog for roles the library lacks (needs `JAMENDO_CLIENT_ID`), and a paid catalog can be added behind the same interface. Credits go to the project log. No source, no music.
 
 ## Evaluation
 
 - `scripts/compare-storyboard.ts`: the original prompt (kept verbatim) vs the guided writer plus editor agent on the same chapter, scored by the same blind LLM judge, plus measurements. Writes `data/eval/storyboard-compare.md`.
 - `scripts/two-cuts.ts`: the same chapter written for readers of the novel and for short-drama viewers, side by side. Writes `data/eval/two-cuts.md`.
-- Failure modes to show: a chapter with no conflict (the hook has to be found, not forced), dialogue-heavy chapters that overrun 70 s, the editor agent asking for changes that drift from the book.
+- Failure modes to show: a chapter with no conflict (the hook has to be found, not forced), dialogue-heavy chapters that overrun 70 s, alternatives on the card that drift from the book.
+
+## Later: learning from viewers
+
+Once episodes are live, completion and next-episode rates can tell which directions work for which kinds of story. The intended use is narrow: data tunes the dials (which audience, which pace, how bold) and ranks the alternatives on the card; it does not rewrite the story. The author's canon, the protected voice and the human gate stay. Otherwise optimizing for attention metrics flattens every book into the same formula, which is the homogenization platforms already struggle with.

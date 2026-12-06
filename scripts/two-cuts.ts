@@ -36,7 +36,9 @@ async function main() {
       const words = [s.overlay ? `[${s.overlay}]` : "", s.narration ? `VO: ${s.narration}` : "", ...s.dialogue.map((d) => `${d.speaker}: ${d.line}`)].filter(Boolean).join(" / ");
       md.push(`| ${s.id} | ${beat?.fn ?? ""} | ${s.shotSize ?? ""} | ${s.visual.replace(/\|/g, "/")} | ${words.replace(/\|/g, "/")} |`);
     }
-    md.push("", "Editor-agent notes:", ...(a.editorNotes ?? []).map((n) => `- ${n.shotId || "Episode"}: ${n.problem} Fix: ${n.fix}`), a.revised ? "(The writer revised once after these notes.)" : "", "");
+    const c = a.card;
+    if (c) md.push("", `Decision card: ${c.logline}`, `- Opens: ${c.opening}`, `- Pays off: ${c.payoff}`, `- Ends: ${c.ending}`, ...c.viewerRisks.map((r) => `- Risk: ${r}`), ...c.canonChanges.map((r) => `- Change to the book: ${r}`), "");
+    md.push("");
   }
   const dir = path.join(DATA_DIR, "eval");
   await fs.mkdir(dir, { recursive: true });
