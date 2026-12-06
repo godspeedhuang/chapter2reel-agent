@@ -26,6 +26,17 @@ const ReviewSchema = z.object({
   issues: z.array(z.string()),
 });
 
+// Vertex answers 400 INVALID_ARGUMENT when a large array of objects carries minItems/maxItems (the one-call
+// storyboard schema), so the bounds are dropped from the schema sent to the model. Zod still checks them on parse.
+function responseSchema(schema: z.ZodType) {
+  const strip = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(strip);
+    if (!node || typeof node !== "object") return node;
+    return Object.fromEntries(Object.entries(node).filter(([k]) => k !== "minItems" && k !== "maxItems").map(([k, v]) => [k, strip(v)]));
+  };
+  return strip(z.toJSONSchema(schema));
+}
+
 function vertex(location: string) {
   return new GoogleGenAI({ vertexai: true, project: process.env.GOOGLE_CLOUD_PROJECT, location });
 }
@@ -42,7 +53,7 @@ export function createGeminiProvider(): MediaProvider {
         contents: [{ role: "user", parts: [...images.map(inline), { text: prompt }] }],
         config: {
           responseMimeType: "application/json",
-          responseJsonSchema: z.toJSONSchema(schema),
+          responseJsonSchema: responseSchema(schema),
           temperature: 0.7,
         },
       });
