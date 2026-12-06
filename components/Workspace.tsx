@@ -222,59 +222,77 @@ const FN_LABEL: Record<string, string> = { hook: "Hook", setup: "Setup", escalat
 
 const AUDIENCE_LABEL: Record<string, string> = { thrill: "Short-drama viewers (payoff)", emotion: "Emotion and relationships", fans: "Readers of the novel" };
 
-/** What the editor reviews with the storyboard: direction, episode plan, beat curve, editor-agent notes, hints, adaptation log. */
+/** What the reviewer sees first: the editor agent's decision card, then the details behind it. */
 function AdaptationPanel({ p }: { p: Project }) {
   const a = p.adaptation;
   if (!a) return null;
-  const hints = a.checks.filter((c) => !c.passed);
+  const c = a.card;
+  const hints = a.checks.filter((x) => !x.passed);
   const d = p.direction;
   return (
-    <section className="mb-5 grid gap-4 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-4 lg:grid-cols-3">
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">Direction and episode plan</h3>
-        <p className="mb-2 text-xs text-[var(--muted)]">
-          {d ? `${AUDIENCE_LABEL[d.audience]}, ${d.pace} pace, ${d.latitude} adaptation.` : "Default direction."} Reference: {getPreset(p.presetId)?.name ?? "auto"}. About {Math.round(a.estSec)} s for episode 1.
-        </p>
-        {a.episodes.map((e) => (
-          <p key={e.n} className="mb-1 text-xs">
-            <b>Ep {e.n}: {e.title}.</b> Hook: {e.hook} Ends on: {e.cliffhanger}
+    <section className="mb-5 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-4">
+      {c && (
+        <div className="mb-4">
+          <p className="text-xs text-[var(--muted)]">
+            Decision card for {d ? `${AUDIENCE_LABEL[d.audience]}, ${d.pace} pace, ${d.latitude} adaptation` : "the default direction"}. About {Math.round(a.estSec)} s.
           </p>
-        ))}
-        <h3 className="mb-2 mt-3 text-sm font-semibold">Beats (episode 1)</h3>
-        {a.beats.map((b) => (
-          <div key={b.id} className="mb-1 flex items-center gap-2 text-xs" title={b.sourceQuote ? `Source: "${b.sourceQuote}"` : "Invented: not in the chapter"}>
-            <span className="w-24 shrink-0 font-medium">{b.id} {FN_LABEL[b.fn]}</span>
-            <span className="h-2 rounded bg-[var(--accent)]" style={{ width: `${b.intensity * 8}%` }} />
-            <span className="text-[var(--muted)]">{b.intensity}</span>
-            {b.invented && <span className="rounded border border-[var(--line)] px-1 text-[10px]">invented</span>}
+          <h3 className="mb-2 text-base font-semibold">{c.logline}</h3>
+          <div className="grid gap-3 text-xs lg:grid-cols-3">
+            <p><b>Opens:</b> {c.opening}</p>
+            <p><b>Pays off:</b> {c.payoff}</p>
+            <p><b>Ends:</b> {c.ending}</p>
           </div>
-        ))}
-      </div>
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">
-          Short-drama editor notes{a.revised ? " (applied in a revision)" : ""}
-        </h3>
-        {(a.editorNotes ?? []).length === 0 && <p className="text-xs text-[var(--muted)]">No notes: ready as drafted.</p>}
-        {(a.editorNotes ?? []).map((n, i) => (
-          <p key={i} className="mb-1.5 text-xs">
-            <b>{n.shotId || "Episode"}</b>: {n.problem} <span className="text-[var(--muted)]">Fix: {n.fix}</span>
-          </p>
-        ))}
-        {hints.length > 0 && <h3 className="mb-1 mt-3 text-sm font-semibold">Hints</h3>}
-        {hints.map((c) => (
-          <p key={c.id} className="text-xs text-[var(--muted)]">
-            {c.detail}
-          </p>
-        ))}
-      </div>
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">Adaptation log (for the author)</h3>
-        {a.log.map((l, i) => (
-          <p key={i} className="mb-1 text-xs">
-            <b>{l.op}</b>: {l.what} <span className="text-[var(--muted)]">({l.why})</span>
-          </p>
-        ))}
-      </div>
+          <div className="mt-3 grid gap-3 text-xs lg:grid-cols-3">
+            <div>
+              <b>Where viewers might swipe</b>
+              {c.viewerRisks.length ? c.viewerRisks.map((r, i) => <p key={i} className="text-[var(--muted)]">{r}</p>) : <p className="text-[var(--muted)]">None flagged.</p>}
+            </div>
+            <div>
+              <b>Changes to the book (author's check)</b>
+              {c.canonChanges.length ? c.canonChanges.map((r, i) => <p key={i} className="text-[var(--muted)]">{r}</p>) : <p className="text-[var(--muted)]">None.</p>}
+            </div>
+            <div>
+              <b>Other cuts (answer with the number)</b>
+              {c.alternatives.map((x, i) => (
+                <p key={i} className="text-[var(--muted)]">
+                  <b className="text-[var(--text)]">{i + 1}. {x.label}:</b> {x.whatChanges}
+                </p>
+              ))}
+            </div>
+          </div>
+          <p className="mt-2 text-xs"><b>Editor's recommendation:</b> {c.recommendation}</p>
+        </div>
+      )}
+      <details className="text-xs">
+        <summary className="cursor-pointer text-[var(--muted)]">Details: episode plan, beats, hints, adaptation log</summary>
+        <div className="mt-3 grid gap-4 lg:grid-cols-3">
+          <div>
+            <b>Episode plan</b> <span className="text-[var(--muted)]">(reference: {getPreset(p.presetId)?.name ?? "auto"})</span>
+            {a.episodes.map((e) => (
+              <p key={e.n} className="mb-1">Ep {e.n}: {e.title}. Hook: {e.hook} Ends on: {e.cliffhanger}</p>
+            ))}
+            <b className="mt-2 block">Beats (episode 1)</b>
+            {a.beats.map((b) => (
+              <div key={b.id} className="mb-1 flex items-center gap-2" title={b.sourceQuote ? `Source: "${b.sourceQuote}"` : "Invented: not in the chapter"}>
+                <span className="w-24 shrink-0">{b.id} {FN_LABEL[b.fn]}</span>
+                <span className="h-2 rounded bg-[var(--accent)]" style={{ width: `${b.intensity * 8}%` }} />
+                <span className="text-[var(--muted)]">{b.intensity}</span>
+                {b.invented && <span className="rounded border border-[var(--line)] px-1 text-[10px]">invented</span>}
+              </div>
+            ))}
+          </div>
+          <div>
+            <b>Hints</b>
+            {hints.length ? hints.map((x) => <p key={x.id} className="text-[var(--muted)]">{x.detail}</p>) : <p className="text-[var(--muted)]">All measurements in range.</p>}
+          </div>
+          <div>
+            <b>Adaptation log</b>
+            {a.log.map((l, i) => (
+              <p key={i} className="mb-1">{l.op}: {l.what} <span className="text-[var(--muted)]">({l.why})</span></p>
+            ))}
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
