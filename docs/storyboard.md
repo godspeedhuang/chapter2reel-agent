@@ -13,6 +13,8 @@ At the existing storyboard gate the reviewer reads the card, not the shot list, 
 
 Guidance, not rules: the writer decides how to apply it. The only firm limits are about 60 seconds, only approved characters, and invented material marked.
 
+Lessons from the first run on the demo chapter (a quiet carriage ride, little conflict): with a long, soft brief, flash-lite fell back to the chapter's order plus voice-over (26 s, 73% narration, two audience cuts nearly identical). So the writer now (1) states who the cut is for first and again at the end, with a concrete example per audience; (2) lists 3 to 5 hook candidates from the whole chapter before choosing the opening, so a later moment can be front-loaded; (3) gets a word budget (140 to 170 spoken words) and a voice-over budget per audience (2, 3 or 4 shots). Length is physical, so a draft outside 45 to 75 s is resized once (length only). `STORYBOARD_MODEL` can put a stronger model on this one call (ask the owner).
+
 ## Business framing
 
 The novel platform incubates IP cheaply and shows which stories readers follow (Project 1 picks them). The short drama is a second revenue stream on the same IP, sold on attention: free, ad-supported vertical platforms (Hongguo is the reference) judge an episode by how many viewers stay past 3 seconds, finish it, and tap the next episode (often through an ad). Each format grows the other; a drama that sends viewers back to the novel is a bonus, not the purpose. The author licenses the work and checks canon at the characters gate.
@@ -49,7 +51,7 @@ Music follows beats: each beat names a music role, consecutive shots with the sa
 
 ## Evaluation
 
-- `scripts/compare-storyboard.ts`: the original prompt (kept verbatim) vs the guided writer plus editor agent on the same chapter, scored by the same blind LLM judge, plus measurements. Writes `data/eval/storyboard-compare.md`.
+- `scripts/compare-storyboard.ts`: the original prompt (kept verbatim) vs the guided writer on the same chapter. A blind pairwise judge sees both unlabeled, twice with the order swapped, and picks the better one per question (absolute 0 to 10 scores from a small model clustered at 8 and did not separate the versions). Plus measurements. `JUDGE_MODEL` can use a stronger judge. Writes `data/eval/storyboard-compare.md`.
 - `scripts/two-cuts.ts`: the same chapter written for readers of the novel and for short-drama viewers, side by side. Writes `data/eval/two-cuts.md`.
 - Failure modes to show: a chapter with no conflict (the hook has to be found, not forced), dialogue-heavy chapters that overrun 70 s, alternatives on the card that drift from the book.
 

@@ -44,28 +44,48 @@ const BaselineOut = z.object({
   shots: z.array(z.object({ id: z.string(), scene: z.string(), visual: z.string(), camera: z.string(), narration: z.string(), dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })), characters: z.array(z.string()), sceneBreak: z.boolean(), durationSec: z.number() })).min(3).max(14),
 });
 
-// The same blind judge for both versions. It sees only the shot list, not which method made it.
-const JudgeOut = z.object({
-  hook: z.number(), cliffhanger: z.number(), clarity: z.number(), faithful: z.number(), nextEpisode: z.number(), reason: z.string(),
-});
-function judgePrompt(p: Project, shots: Shot[]) {
-  const list = shots.map((s) => `${s.id} [${s.camera}] ${s.visual}${s.overlay ? ` | ON SCREEN: ${s.overlay}` : ""}${s.narration ? ` | VO: ${s.narration}` : ""}${s.dialogue.map((d) => ` | ${d.speaker}: ${d.line}`).join("")}`).join("\n");
-  return `You are a development editor at a vertical short-drama platform (episodes of about 60 seconds; viewers swipe away within 3 seconds if nothing happens).
-Score this storyboard of an episode adapted from the chapter below. Each score is 0 to 10.
-- hook: do the first 3 seconds (shot 1) grab a viewer who knows nothing?
-- cliffhanger: does the last shot stop on a peak that makes you want the next episode?
-- clarity: can a first-time viewer follow who wants what?
-- faithful: does it keep the chapter's characters, events and voice?
-- nextEpisode: overall, would you watch episode 2?
-reason: two sentences.
+// Pairwise blind judge: both storyboards side by side, asked which is better on each question. Run twice
+// with the order swapped to cancel position bias. Absolute 0-10 scores from a small model cluster at 8
+// and do not separate versions; a forced comparison does.
+const Pick = z.enum(["A", "B", "tie"]);
+const PairOut = z.object({ hook: Pick, ending: Pick, clarity: Pick, faithful: Pick, nextEpisode: Pick, reason: z.string() });
+type Pair = z.infer<typeof PairOut>;
 
-Storyboard:
-${list}
+function shotList(shots: Shot[], names: Map<string, string>) {
+  return shots.map((s) => `${s.id} [${s.shotSize ?? ""} ${s.camera}] ${s.visual}${s.overlay ? ` | ON SCREEN: ${s.overlay}` : ""}${s.narration ? ` | VO: ${s.narration}` : ""}${s.dialogue.map((d) => ` | ${names.get(d.speaker) ?? d.speaker}: ${d.line}`).join("")}`).join("\n");
+}
+
+function pairPrompt(p: Project, a: string, b: string) {
+  return `You are a development editor at a vertical short-drama platform (episodes of about 60 seconds; viewers swipe away within 3 seconds if nothing happens). Two storyboards adapt the same chapter. Compare them and answer A, B or tie for each question. Be decisive: answer tie only if you truly cannot choose.
+- hook: whose first 3 seconds would stop more thumbs?
+- ending: whose last shot makes you want the next episode more?
+- clarity: which can a first-time viewer follow more easily?
+- faithful: which keeps the chapter's characters, events and voice better?
+- nextEpisode: overall, after which would you watch episode 2?
+reason: two sentences on the deciding difference.
+
+Storyboard A:
+${a}
+
+Storyboard B:
+${b}
 
 Chapter:
 """
 ${p.chapter?.text}
 """`;
+}
+
+/** Wins for the adapted version (out of 2 orderings) per question. */
+function tally(first: Pair, swapped: Pair) {
+  const keys = ["hook", "ending", "clarity", "faithful", "nextEpisode"] as const;
+  return Object.fromEntries(
+    keys.map((k) => {
+      // first: A = baseline, B = adapted. swapped: A = adapted, B = baseline.
+      const adapted = (first[k] === "B" ? 1 : first[k] === "tie" ? 0.5 : 0) + (swapped[k] === "A" ? 1 : swapped[k] === "tie" ? 0.5 : 0);
+      return [k, adapted];
+    }),
+  ) as Record<(typeof keys)[number], number>;
 }
 
 function metrics(shots: Shot[], text: string) {
@@ -102,15 +122,20 @@ async function runChapter(file?: string) {
   const after = await loadProject();
   const preset = getPreset(after.presetId) ?? guessPreset(text);
 
-  const judge = (shots: Shot[]) => provider.json({ task: "judge_storyboard", prompt: judgePrompt(after, shots), schema: JudgeOut, mock: () => ({ hook: 0, cliffhanger: 0, clarity: 0, faithful: 0, nextEpisode: 0, reason: "mock" }) });
-  // Blind order: judge the two lists in separate calls.
-  const [jb, ja] = await Promise.all([judge(baseShots), judge(after.shots)]);
+  const names = new Map(after.characters.map((c) => [c.id, c.name]));
+  const A = shotList(baseShots, names), B = shotList(after.shots, names);
+  const judge = (x: string, y: string) =>
+    provider.json({ task: "judge_pair", prompt: pairPrompt(after, x, y), schema: PairOut, model: process.env.JUDGE_MODEL || undefined, mock: () => ({ hook: "tie", ending: "tie", clarity: "tie", faithful: "tie", nextEpisode: "tie", reason: "mock" }) as Pair });
+  const [first, swapped] = await Promise.all([judge(A, B), judge(B, A)]);
+  const wins = tally(first, swapped);
 
   return {
     chapter: `${p.chapter!.title}: ${p.chapter!.chapterTitle}`,
     preset: preset.name,
-    baseline: { metrics: metrics(baseShots, text), judge: jb, shots: baseShots },
-    adapted: { metrics: metrics(after.shots, text), judge: ja, checks: after.adaptation?.checks, card: after.adaptation?.card, episodes: adapted.episodes, beats: after.adaptation?.beats, log: after.adaptation?.log, shots: after.shots },
+    wins,
+    reasons: [first.reason, swapped.reason],
+    baseline: { metrics: metrics(baseShots, text), shots: baseShots },
+    adapted: { metrics: metrics(after.shots, text), chosenHook: after.adaptation?.chosenHook, checks: after.adaptation?.checks, card: after.adaptation?.card, episodes: adapted.episodes, beats: after.adaptation?.beats, log: after.adaptation?.log, shots: after.shots },
   };
 }
 
@@ -120,16 +145,16 @@ async function main() {
   for (const f of files.length ? files : [undefined]) results.push(await runChapter(f));
 
   const row = (label: string, b: string | number, a: string | number) => `| ${label} | ${b} | ${a} |`;
-  const md: string[] = ["# Storyboard: original prompt vs short-drama guidance", "", `Generated ${new Date().toISOString().slice(0, 16)} by scripts/compare-storyboard.ts. Judge scores are 0 to 10 from a blind LLM judge (same model, separate calls).`, ""];
+  const md: string[] = ["# Storyboard: original prompt vs short-drama guidance", "", `Generated ${new Date().toISOString().slice(0, 16)} by scripts/compare-storyboard.ts. The judge sees both storyboards unlabeled, twice with the order swapped; numbers are preferences out of 2 (a tie counts 0.5).`, ""];
   for (const r of results) {
     const b = r.baseline, a = r.adapted;
     const passed = a.checks ? `${a.checks.filter((c) => c.passed).length}/${a.checks.length}` : "n/a";
     md.push(`## ${r.chapter} (preset: ${r.preset})`, "", "| | Baseline (original prompt) | With short-drama guidance |", "|---|---|---|",
-      row("Judge: hook in first 3 s", b.judge.hook, a.judge.hook),
-      row("Judge: cliffhanger at the end", b.judge.cliffhanger, a.judge.cliffhanger),
-      row("Judge: clarity", b.judge.clarity, a.judge.clarity),
-      row("Judge: faithful to the chapter", b.judge.faithful, a.judge.faithful),
-      row("Judge: would watch episode 2", b.judge.nextEpisode, a.judge.nextEpisode),
+      row("Judge prefers for the hook (of 2 orderings)", 2 - r.wins.hook, r.wins.hook),
+      row("Judge prefers for the ending", 2 - r.wins.ending, r.wins.ending),
+      row("Judge prefers for clarity", 2 - r.wins.clarity, r.wins.clarity),
+      row("Judge prefers for faithfulness", 2 - r.wins.faithful, r.wins.faithful),
+      row("Judge would watch episode 2 after", 2 - r.wins.nextEpisode, r.wins.nextEpisode),
       row("Estimated runtime (s)", b.metrics.estSec, a.metrics.estSec),
       row("Narration share of spoken words (%)", b.metrics.narrationShare, a.metrics.narrationShare),
       row("Dialogue lines found in the chapter (%)", b.metrics.dialogueFromSource, a.metrics.dialogueFromSource),
@@ -137,7 +162,8 @@ async function main() {
       row("Measured hints satisfied", "not measured", passed),
       row("Decision card for the reviewer", "none", a.card ? `yes, ${a.card.alternatives.length} other cut(s)` : "no"),
       "", `Episode plan: ${a.episodes.map((e) => `Ep ${e.n} "${e.title}"`).join(", ")}`, "",
-      `Judge on baseline: ${b.judge.reason}`, "", `Judge on adaptation: ${a.judge.reason}`, "",
+      `Opening chosen by the writer: ${a.chosenHook ?? "n/a"}`, "",
+      `Judge, baseline shown first: ${r.reasons[0]}`, "", `Judge, adaptation shown first: ${r.reasons[1]}`, "",
       "Adaptation log:", ...(a.log ?? []).map((l) => `- ${l.op}: ${l.what} (${l.why})`), "");
   }
   const dir = path.join(DATA_DIR, "eval");
