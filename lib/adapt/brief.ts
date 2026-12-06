@@ -27,11 +27,11 @@ export const DIRECTION_LABELS = {
 
 const AUDIENCE_DIRECTION: Record<Audience, string> = {
   thrill:
-    "This cut is for viewers who scroll short dramas for payoff: power, comeback, being proven right. Make the stakes and the payoff unmistakable. If the chapter's appeal is cleverness or warmth rather than power, keep that appeal and stage it as the payoff (the moment the plan lands, the moment someone is protected); do not bolt on a fight the story does not have.",
+    "This cut is for viewers who scroll short dramas for payoff: power, comeback, being proven right, danger. They give you 3 seconds. Open on the most charged moment you can find anywhere in the chapter (a threat, a humiliation, an impossible display of power, an ominous line) even if it comes late, then rewind. The lead must want something and be blocked by someone. End on a threat or a line that promises a clash. If the chapter's appeal is cleverness or warmth rather than power, keep that appeal and stage it as the payoff (the moment the plan lands, the moment someone is protected); do not bolt on a fight the story does not have. Example of the difference: a calm arrival scene opens instead on the warning that newcomers who walk alone do not last, then shows her arriving into that danger.",
   emotion:
-    "This cut is for viewers who come for feelings and relationships. Center the episode on what two characters mean to each other; the payoff is an emotional release, the hook a charged look or line between them.",
+    "This cut is for viewers who come for feelings and relationships. Center the episode on what two characters mean to each other: open on a charged look, a hurtful or tender line between them; the payoff is an emotional release; end on a doubt, a secret or a moment that could go either way. Example: a journey scene becomes the stranger who brought her here and the one kindness he shows her.",
   fans:
-    "This cut is for readers of the novel. They know the world and want it done justice: keep the author's voice (a little more narration is fine), the signature lines, the rules of the world. The hook can be a moment fans would recognize.",
+    "This cut is for readers of the novel. They know the world and want it done justice: keep the author's voice (a little more narration is fine), the signature lines, the rules of the world, and the order of events where it matters. The hook can be a moment fans would recognize; the ending can be the chapter's own question. Example: keep her inner wit in one or two narrated lines and the exact wording of the key dialogue.",
 };
 
 const PACE_DIRECTION: Record<Pace, string> = {
@@ -52,6 +52,11 @@ export function directionText(d: Direction) {
 /** How much of the spoken text may be narration for this audience (reported, not enforced). */
 export function narrationTarget(d: Direction) {
   return d.audience === "fans" ? 0.5 : d.audience === "emotion" ? 0.4 : 0.3;
+}
+
+/** How many shots may carry voice-over for this audience, given as a budget in the prompt. */
+export function narrationShots(d: Direction) {
+  return d.audience === "fans" ? 4 : d.audience === "emotion" ? 3 : 2;
 }
 
 /** Craft knowledge of a senior editor at a vertical short-drama platform. */

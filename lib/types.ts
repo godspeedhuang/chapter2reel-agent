@@ -185,6 +185,11 @@ export interface Project {
     checks: CheckResult[];
     /** The editor agent's brief for the human reviewer. */
     card?: DecisionCard;
+    /** Moments the writer considered for the opening, and the one it chose. */
+    hookCandidates?: { moment: string; quote: string; why: string }[];
+    chosenHook?: string;
+    /** True when a draft outside 45 to 75 s was resized once (length only). */
+    resized?: boolean;
     /** Estimated spoken runtime of episode 1 in seconds. */
     estSec: number;
   };

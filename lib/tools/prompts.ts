@@ -1,4 +1,4 @@
-import { type Direction, SHORT_DRAMA_GUIDE, directionText } from "../adapt/brief";
+import { DIRECTION_LABELS, type Direction, SHORT_DRAMA_GUIDE, directionText, narrationShots } from "../adapt/brief";
 import { type GenrePreset, presetBrief } from "../presets";
 import type { Beat, Character, CharacterState, Project, Shot } from "../types";
 
@@ -47,21 +47,26 @@ function castList(p: Project) {
 export function storyboardPrompt(p: Project, preset: GenrePreset, direction: Direction, targetShots: number, notes: string[] = [], previous?: string) {
   return `You are the head writer of a vertical short-drama adaptation of a licensed web novel. Write episode 1 as a storyboard.
 
-${SHORT_DRAMA_GUIDE}
-
-Direction from the platform editor for this cut:
+WHO THIS CUT IS FOR (the most important instruction):
 ${directionText(direction)}
+
+${SHORT_DRAMA_GUIDE}
 
 Reference, not rules (use what helps this story, ignore what does not):
 ${presetBrief(preset)}
 
-What to write:
-1. episodes: how this chapter splits into episodes of about 60 seconds (1 to 3), each with a title, its hook, its cliffhanger and which part of the chapter it covers. Decide by how much happens, not by the chapter boundary.
-2. For episode 1:
-   - beats (3 to 7): the turns of the episode. Each: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity 0 to 10, sourceQuote (5 to 25 words copied exactly from the chapter, or "" if invented), invented (true or false), musicRole (hook | build | tension | payoff | cliffhanger), targetSec.
-   - adaptationLog: each choice the author should know about (op: find-hook | front-load | externalize | compress | amplify | cut-at-peak; what; why; source quote or "").
-   - shots: about ${targetShots} shots in beat order, 50 to 70 seconds of speech in total (about 130 to 180 spoken words).
+Work in this order, filling the fields in this order:
+1. hookCandidates: scan the WHOLE chapter and list the 3 to 5 most gripping moments for this audience (a line, an image, a threat, a reveal), each with a short exact quote and why it would stop a thumb. They can come from anywhere, including the end.
+2. chosenHook: which candidate opens episode 1 and why. Prefer front-loading a later moment over opening on scenery or a quiet start.
+3. episodes: how this chapter splits into episodes of about 60 seconds (1 to 3), each with a title, its hook, its cliffhanger and which part of the chapter it covers. Decide by how much happens, not by the chapter boundary.
+4. beats (3 to 7) for episode 1: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity 0 to 10, sourceQuote (5 to 25 words copied exactly from the chapter, or "" if invented), invented, musicRole (hook | build | tension | payoff | cliffhanger), targetSec.
+5. adaptationLog: each choice the author should know about (op: find-hook | front-load | externalize | compress | amplify | cut-at-peak; what; why; source quote or "").
+6. shots: about ${targetShots} shots in beat order.
 ${SHOT_FIELDS}
+
+Length and voice budget (an episode is about 60 seconds; this is a physical limit):
+- 140 to 170 spoken words in total (narration plus dialogue), about 18 to 22 per shot. Count them.
+- Voice-over in at most ${narrationShots(direction)} shots. Everywhere else, carry the story with dialogue, faces, action and overlay text. Turn thoughts into short spoken lines or visible reactions.
 
 Firm limits: about 60 seconds; only characters from the cast; mark anything invented.
 
@@ -71,7 +76,9 @@ ${previous ? `\nYour previous draft:\n${previous}\n` : ""}${notes.length ? `\nNo
 Chapter "${p.chapter?.chapterTitle}" from "${p.chapter?.title}":
 """
 ${p.chapter?.text}
-"""`;
+"""
+
+Remember who this cut is for: ${DIRECTION_LABELS.audience[direction.audience]}.`;
 }
 
 /** The draft as compact text, for the editor agent and for the revision call. */
