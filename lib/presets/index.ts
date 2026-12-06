@@ -1,11 +1,8 @@
 import type { Beat, BeatFn, CueRole, Shot, ShotTag } from "../types";
 
-// Genre presets: house style for turning a web-novel chapter into a ~60 s vertical episode.
-// Three layers of control:
-//   L1 SHORT_DRAMA_RULES  every genre (checked in lib/adapt/checks.ts)
-//   L2 TRANSLATE_RULES    how web-novel-only material goes on screen
-//   L3 GenrePreset        beat template, hook types, shot grammar, genre checks, music pack
-// The editor picks the preset like a visual style; it defaults to a keyword guess from the chapter.
+// Genre references: what usually works in each genre (hook types, a typical beat shape, shot grammar,
+// a music pack). The storyboard writer gets them as reference material, not rules; the genre checks
+// only produce hints. The main guidance lives in lib/adapt/brief.ts. Guessed from the chapter, editable.
 
 export interface GenreCheck {
   id: string;

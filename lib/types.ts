@@ -78,9 +78,18 @@ export interface EpisodePlanItem {
 export interface CheckResult {
   id: string;
   passed: boolean;
-  /** Hard checks trigger one automatic rewrite; soft checks are only reported. */
+  /** Kept for compatibility; checks are hints for the editor agent and the human editor, never a forced rewrite. */
   hard: boolean;
   detail: string;
+}
+
+export type ShotSize = "extreme-wide" | "wide" | "medium" | "close-up" | "extreme-close-up";
+
+/** A note from the short-drama editor agent on the draft. */
+export interface EditorNote {
+  shotId: string;
+  problem: string;
+  fix: string;
 }
 
 export interface DialogueLine {
@@ -104,6 +113,7 @@ export interface Shot {
   durationSec: number;
   /** Beat this shot belongs to. */
   beatId?: string;
+  shotSize?: ShotSize;
   tags?: ShotTag[];
   /** On-screen text drawn over the panel, e.g. a system window "[Skill acquired]" or a countdown. */
   overlay?: string;
@@ -148,8 +158,10 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   style: string;
-  /** Genre preset id (lib/presets). Picked from the chapter, editable by the editor. */
+  /** Genre preset id (lib/presets): reference material for the writer. Guessed from the chapter, editable. */
   presetId?: string;
+  /** The platform editor's direction for the adaptation (lib/adapt/brief.ts). */
+  direction?: { audience: "thrill" | "emotion" | "fans"; pace: "fast" | "medium"; latitude: "faithful" | "balanced" | "bold" };
   aspect: "9:16";
   chapter?: Chapter;
   characters: Character[];
@@ -159,6 +171,9 @@ export interface Project {
     beats: Beat[];
     log: AdaptationNote[];
     checks: CheckResult[];
+    /** Notes from the editor agent on the first draft, and whether the writer revised after them. */
+    editorNotes?: EditorNote[];
+    revised?: boolean;
     /** Estimated spoken runtime of episode 1 in seconds. */
     estSec: number;
   };
