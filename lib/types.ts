@@ -85,11 +85,23 @@ export interface CheckResult {
 
 export type ShotSize = "extreme-wide" | "wide" | "medium" | "close-up" | "extreme-close-up";
 
-/** A note from the short-drama editor agent on the draft. */
-export interface EditorNote {
-  shotId: string;
-  problem: string;
-  fix: string;
+/**
+ * The editor agent's brief for the human reviewer: the storyboard translated into what a person needs
+ * to decide in under a minute, plus other directions to choose from. The agent does not rewrite.
+ */
+export interface DecisionCard {
+  /** One sentence: what this episode is. */
+  logline: string;
+  opening: string;
+  payoff: string;
+  ending: string;
+  /** Where a viewer might swipe away, and why. */
+  viewerRisks: string[];
+  /** What changed from the book (moved, cut, invented), for the author's check. */
+  canonChanges: string[];
+  /** Other cuts the reviewer can pick; each maps to direction dials. */
+  alternatives: { label: string; audience?: "thrill" | "emotion" | "fans"; pace?: "fast" | "medium"; latitude?: "faithful" | "balanced" | "bold"; whatChanges: string }[];
+  recommendation: string;
 }
 
 export interface DialogueLine {
@@ -171,9 +183,8 @@ export interface Project {
     beats: Beat[];
     log: AdaptationNote[];
     checks: CheckResult[];
-    /** Notes from the editor agent on the first draft, and whether the writer revised after them. */
-    editorNotes?: EditorNote[];
-    revised?: boolean;
+    /** The editor agent's brief for the human reviewer. */
+    card?: DecisionCard;
     /** Estimated spoken runtime of episode 1 in seconds. */
     estSec: number;
   };

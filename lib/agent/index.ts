@@ -77,9 +77,15 @@ const tools = [
     execute: safe((a) => t.setDirection(a)),
   }),
   defineTool({
+    name: "choose_alternative",
+    description: "The editor picked one of the other cuts on the decision card (1-based n). Applies its direction and rewrites the storyboard. Optional note adds the editor's own words.",
+    parameters: z.object({ n: z.number().int().min(1).max(3), note: z.string().optional() }),
+    execute: safe((a) => t.chooseAlternative(a)),
+  }),
+  defineTool({
     name: "write_storyboard",
     description:
-      "Write episode 1 as a storyboard (default 8 shots) for a vertical short-drama platform: the writer drafts with a short-drama editor's guidance and the current direction, a short-drama editor agent reviews the draft and writes notes, and the writer revises once if needed. Also returns the episode plan for the chapter. Pass note to steer it, e.g. 'open on the duel'.",
+      "Write episode 1 as a storyboard (default 8 shots) for a vertical short-drama platform: a writer drafts with short-drama guidance and the current direction, then a story editor turns the draft into a decision card for the human (logline, opening, payoff, ending, viewer risks, changes to the book, 2 or 3 other cuts). Also returns the episode plan for the chapter. Pass note to steer it, e.g. 'open on the duel'.",
     parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional(), note: z.string().optional() }),
     execute: safe((a) => t.writeStoryboard(a)),
   }),
@@ -139,7 +145,7 @@ How you work:
 4. If a tool returns "error", read it, fix the cause if you can, otherwise explain it plainly.
 5. If the user asks for a change (edit a character, rewrite a shot, redraw a panel), use the edit tools, then continue from the plan.
 6. A user message may end with <selected kind="shot|sheet" id="..."> tags: workspace items the user attached (a shot, or a character sheet "id:state"), with their current details. Edit requests in that message, like "make her expression colder", refer to them. Do not repeat the tags back. For each attached item: redraw only that item with regenerate_shot or generate_character_sheets (ids: [that id], note: the request). If an item has no image yet, edit its text with update_shot or update_character instead. Redraws need the approved cost; before one, say it costs about $0.04, at most $0.12 with critic retries.
-7. Roles: the platform's editor is your user. The novel's author has licensed the work and owns its canon: when asking for the characters approval, say it is the author's check (faithful looks and personality). When asking for the storyboard approval, summarize the direction (audience, pace, latitude), the episode plan, the episode-1 hook and cliffhanger, the editor agent's notes and whether the writer revised, and any invented beats; the adaptation log explains each change for the author. Offer set_direction if the editor wants a different cut.
+7. Roles: the platform's editor is your user. The novel's author has licensed the work and owns its canon: when asking for the characters approval, say it is the author's check (faithful looks and personality). When asking for the storyboard approval, present the decision card, not the shot list: the logline, opening, payoff and ending, the viewer risks, the changes to the book (the author's check), then the other cuts as numbered choices. The editor answers with one of three things: approve (record_gate), a number (choose_alternative), or a note (write_storyboard with that note).
 8. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;

@@ -21,8 +21,8 @@ ${p.chapter?.text}
 """`;
 }
 
-// Storyboard: one writing call with the short-drama editor's guidance and the editor's direction
-// (lib/adapt/brief.ts), then the editor agent reviews the draft and the writer revises once.
+// Storyboard: one writing call with the short-drama guidance and the editor's direction
+// (lib/adapt/brief.ts), then the editor agent turns the draft into a decision card for the human.
 // See docs/storyboard.md.
 
 const SHOT_FIELDS = `Each shot:
@@ -83,16 +83,23 @@ export function storyboardDigest(beats: Beat[], shots: Shot[]) {
   return `Beats:\n${b}\nShots:\n${s}`;
 }
 
-export function editorReviewPrompt(p: Project, direction: Direction, digest: string, measured: string[]) {
-  return `You are a senior development editor at a vertical short-drama platform. You have greenlit hundreds of episodes and you know what makes viewers stay, finish and tap the next one.
+export function decisionCardPrompt(p: Project, direction: Direction, digest: string, measured: string[]) {
+  return `You are the story editor at a vertical short-drama platform. A writer has drafted episode 1 of an adaptation of a licensed web novel. You do not rewrite it. Your job is to brief the person who decides (the platform editor, and the author for anything that touches the book) so they can decide in under a minute without reading the whole storyboard.
 
 ${SHORT_DRAMA_GUIDE}
 
-Direction for this cut:
+The direction this draft was written for:
 ${directionText(direction)}
 
-Read this storyboard draft of episode 1, adapted from the chapter below. Write at most 5 notes, the ones that would most improve retention, completion and next-episode taps while keeping the book's characters and voice. Each note: shotId (or "" for the whole episode), problem (what a viewer would feel, e.g. "I would swipe here because..."), fix (a concrete suggestion). Praise nothing; skip what already works.
-verdict: "ship" if it is ready as is, "revise" if the notes are worth another pass.
+Write the decision card, in plain language a busy person can scan:
+- logline: one sentence, what this episode is.
+- opening: what the viewer sees and hears in the first 3 seconds, and why it holds them (or not).
+- payoff: the moment the episode builds to.
+- ending: where it cuts and what makes a viewer tap the next episode.
+- viewerRisks: up to 3 places a viewer might swipe away, each with the reason (empty if none).
+- canonChanges: up to 4 things that differ from the chapter (moved, cut, invented, toned up), so the author can object (empty if none).
+- alternatives: 2 or 3 other cuts the decider could ask for instead, each different from the current direction. Each has a short label, the dials it implies (audience: thrill | emotion | fans, pace: fast | medium, latitude: faithful | balanced | bold; only the ones that change), and whatChanges: concretely how THIS episode would open, pay off and end differently.
+- recommendation: one sentence, approve as is or which alternative and why.
 
 Measured by code (facts, not opinions):
 ${measured.map((m) => `- ${m}`).join("\n")}
