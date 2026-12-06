@@ -7,9 +7,11 @@ import { pcmToWav } from "../media/encode";
 import { getProvider } from "../providers";
 import { PRICE, type MediaFile } from "../providers/types";
 import { loadProject, log, readProjectFile, resetProject, updateProject, writeProjectFile } from "../store";
-import type { Chapter, Character, GateId, ImageReview, Project, Shot } from "../types";
+import type { Beat, Chapter, Character, GateId, ImageReview, Project, Shot, ShotTag } from "../types";
 import { computePlan } from "../workflow/plan";
-import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, sheetPrompt, shotPrompt, storyboardPrompt } from "./prompts";
+import { rewriteNotes, runChecks, shotSeconds } from "../adapt/checks";
+import { type GenrePreset, PRESETS, getPreset, guessPreset } from "../presets";
+import { SHEET_RUBRIC, SHOT_RUBRIC, beatSheetPrompt, charactersPrompt, sheetPrompt, shotPrompt, storyboardPrompt } from "./prompts";
 
 // Plain async functions. lib/agent/tools.ts wraps them as CopilotKit tools,
 // and scripts/smoke.ts calls them directly to test the pipeline without an LLM agent.
@@ -205,17 +207,52 @@ export async function generateCharacterSheets(input: { ids?: string[]; note?: st
   return { results, next: computePlan(await loadProject()).next_action };
 }
 
+const BeatSheetOut = z.object({
+  candidates: z.array(z.object({ moment: z.string(), quote: z.string(), intensity: z.number() })).min(1).max(10),
+  episodes: z
+    .array(z.object({ n: z.number(), title: z.string(), hook: z.string(), cliffhanger: z.string(), covers: z.string() }))
+    .min(1)
+    .max(4),
+  beats: z
+    .array(
+      z.object({
+        fn: z.enum(["hook", "setup", "escalation", "payoff", "cliffhanger"]),
+        purpose: z.string(),
+        intensity: z.number(),
+        sourceQuote: z.string(),
+        invented: z.boolean(),
+        musicRole: z.enum(["hook", "build", "tension", "payoff", "cliffhanger"]),
+        targetSec: z.number(),
+      }),
+    )
+    .min(3)
+    .max(8),
+  adaptationLog: z
+    .array(
+      z.object({
+        op: z.enum(["find-hook", "front-load", "externalize", "compress", "amplify", "cut-at-peak"]),
+        what: z.string(),
+        why: z.string(),
+        source: z.string(),
+      }),
+    )
+    .max(12),
+});
+
 const ShotsOut = z.object({
   shots: z
     .array(
       z.object({
         id: z.string(),
+        beatId: z.string(),
         scene: z.string(),
         visual: z.string(),
         camera: z.string(),
         narration: z.string(),
         dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })),
         characters: z.array(z.string()),
+        tags: z.array(z.enum(["reaction", "ui-overlay", "before-after", "reverse-shot", "silence", "flashback"])),
+        overlay: z.string(),
         sceneBreak: z.boolean(),
         durationSec: z.number(),
       }),
@@ -224,57 +261,145 @@ const ShotsOut = z.object({
     .max(14),
 });
 
-function mockShots(p: Project, n: number) {
-  const sentences = p.chapter!.text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 40);
-  const step = Math.max(1, Math.floor(sentences.length / n));
-  const lead = p.characters[0]?.id;
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 40);
+
+function mockBeats(p: Project, preset: GenrePreset) {
+  const sentences = sentencesOf(p.chapter!.text);
+  const pick = (i: number) => sentences[Math.min(sentences.length - 1, Math.floor((i * sentences.length) / preset.beatTemplate.length))] ?? "";
+  const quote = (s: string) => s.split(/\s+/).slice(0, 12).join(" ");
+  const curve = [8, 4, 6, 9, 9, 7, 8];
   return {
-    shots: Array.from({ length: n }, (_, i) => ({
-      id: `S${String(i + 1).padStart(2, "0")}`,
-      scene: i < n / 2 ? "Carriage interior" : "Mountain sect gate",
-      visual: `(mock) ${sentences[i * step]?.slice(0, 140) ?? "A quiet moment."}`,
-      camera: i % 2 ? "medium shot, slow push in" : "wide shot, slow pan right",
-      narration: sentences[i * step]?.slice(0, 160) ?? "",
-      dialogue: [],
-      characters: lead ? [lead] : [],
-      sceneBreak: i === Math.ceil(n / 2),
-      durationSec: 6,
+    candidates: [{ moment: "(mock) strongest moment", quote: quote(pick(3)), intensity: 9 }],
+    episodes: [{ n: 1, title: "(mock) Episode 1", hook: "(mock) hook", cliffhanger: "(mock) cliffhanger", covers: "first half" }],
+    beats: preset.beatTemplate.map((b, i) => ({
+      fn: b.fn,
+      purpose: `(mock) ${b.purpose}`,
+      intensity: curve[i] ?? 6,
+      sourceQuote: quote(pick(i === 0 ? 3 : i)),
+      invented: false,
+      musicRole: b.music,
+      targetSec: 12,
     })),
+    adaptationLog: [{ op: "front-load" as const, what: "(mock) moved the strongest moment to the start", why: "hook in 3 seconds", source: "" }],
   };
 }
 
-export async function writeStoryboard(input: { targetShots?: number }) {
-  const p0 = await loadProject();
-  if (!p0.chapter || p0.characters.length === 0) throw new Error("Need a chapter and characters first.");
-  const n = Math.min(12, Math.max(4, input.targetShots ?? 8));
-  const out = await getProvider().json({ task: "write_storyboard", prompt: storyboardPrompt(p0, n), schema: ShotsOut, mock: () => mockShots(p0, n) });
+function mockShots(p: Project, beats: Beat[], n: number) {
+  const sentences = sentencesOf(p.chapter!.text);
+  const step = Math.max(1, Math.floor(sentences.length / n));
+  const lead = p.characters[0]?.id;
+  const tagFor = (b?: Beat): ShotTag[] => (b?.fn === "payoff" ? ["reaction", "ui-overlay", "before-after", "silence", "reverse-shot"] : []);
+  return {
+    shots: Array.from({ length: n }, (_, i) => {
+      const b = beats[Math.min(beats.length - 1, Math.floor((i * beats.length) / n))];
+      const line = sentences[i * step] ?? "";
+      return {
+        id: `S${String(i + 1).padStart(2, "0")}`,
+        beatId: b.id,
+        scene: i < n / 2 ? "Carriage interior" : "Mountain sect gate",
+        visual: `(mock) ${line.slice(0, 140) || "A quiet moment."}`,
+        camera: i % 2 ? "medium shot, slow push in" : "wide shot, slow pan right",
+        narration: i % 3 === 0 ? line.split(/\s+/).slice(0, 8).join(" ") : "",
+        dialogue: lead ? [{ speaker: lead, line: line.split(/\s+/).slice(0, 18).join(" ") }] : [],
+        characters: lead ? [lead] : [],
+        tags: tagFor(b),
+        overlay: b.fn === "payoff" ? "[Breakthrough: 1 / 9]" : "",
+        sceneBreak: i === Math.ceil(n / 2),
+        durationSec: 6,
+      };
+    }),
+  };
+}
+
+export async function setPreset(input: { id: string }) {
+  const preset = getPreset(input.id);
+  if (!preset) throw new Error(`Unknown preset "${input.id}". Known: ${PRESETS.map((x) => x.id).join(", ")}`);
+  const p = await updateProject((p) => {
+    p.presetId = preset.id;
+    // A different genre template means a different adaptation.
+    p.adaptation = undefined;
+    p.shots = [];
+    p.gates.storyboard = { approved: false };
+    p.gates.cost = { approved: false };
+    p.cost = undefined;
+    p.video = undefined;
+    log(p, `Genre preset set to ${preset.name}.`);
+  });
+  return { preset: preset.id, name: preset.name, next: computePlan(p).next_action };
+}
+
+export function listPresets() {
+  return PRESETS.map((x) => ({ id: x.id, name: x.name, payoff: x.payoff, tags: x.matchTags }));
+}
+
+/** One adaptation pass: beat sheet, then shots, then code checks. */
+async function draftStoryboard(p0: Project, preset: GenrePreset, n: number, notes: string[]) {
+  const provider = getProvider();
+  const sheet = await provider.json({ task: "write_beat_sheet", prompt: beatSheetPrompt(p0, preset, notes), schema: BeatSheetOut, mock: () => mockBeats(p0, preset) });
+  const beats: Beat[] = sheet.beats.map((b, i) => ({ ...b, id: `B${i + 1}`, intensity: Math.min(10, Math.max(0, Math.round(b.intensity))) }));
+  const out = await provider.json({ task: "write_storyboard", prompt: storyboardPrompt(p0, preset, beats, n, notes), schema: ShotsOut, mock: () => mockShots(p0, beats, n) });
   const known = new Map(p0.characters.map((c) => [c.id, new Set(c.states.map((s) => s.id))]));
   const valid = (ref: string) => {
     const [id, st] = ref.split(":");
     return known.has(id) && (!st || known.get(id)!.has(st));
   };
-  const p = await updateProject((p) => {
-    p.shots = out.shots.map((s, i): Shot => ({
+  const shots = out.shots.map((s, i): Shot => {
+    const shot: Shot = {
       ...s,
       id: `S${String(i + 1).padStart(2, "0")}`,
       characters: s.characters.filter(valid),
       dialogue: s.dialogue.filter((d) => known.has(d.speaker)),
+      overlay: s.overlay.trim() || undefined,
       sceneBreak: i === 0 ? true : s.sceneBreak,
-      durationSec: Math.min(10, Math.max(3, s.durationSec)),
-    }));
+      durationSec: 0,
+    };
+    // Duration follows the words, not the model's guess.
+    shot.durationSec = Math.round(Math.min(10, Math.max(3, shotSeconds(shot))) * 10) / 10;
+    return shot;
+  });
+  const { checks, estSec } = runChecks(beats, shots, preset, p0.chapter!.text);
+  return { sheet, beats, shots, checks, estSec };
+}
+
+export async function writeStoryboard(input: { targetShots?: number; note?: string }) {
+  const p0 = await loadProject();
+  if (!p0.chapter || p0.characters.length === 0) throw new Error("Need a chapter and characters first.");
+  const preset = getPreset(p0.presetId) ?? guessPreset(p0.chapter.text);
+  const n = Math.min(12, Math.max(4, input.targetShots ?? 8));
+  const base = input.note ? [`Editor's note: ${input.note}`] : [];
+  let draft = await draftStoryboard(p0, preset, n, base);
+  let rewrites = 0;
+  const failed = rewriteNotes(draft.checks);
+  if (failed.length) {
+    // One rewrite at most, with the failed checks as notes. Keep whichever draft passes more hard checks.
+    const second = await draftStoryboard(p0, preset, n, [...base, ...failed]);
+    rewrites = 1;
+    if (rewriteNotes(second.checks).length <= failed.length) draft = second;
+  }
+  const p = await updateProject((p) => {
+    p.presetId = preset.id;
+    p.adaptation = { episodes: draft.sheet.episodes, beats: draft.beats, log: draft.sheet.adaptationLog.map((l) => ({ ...l, source: l.source || undefined })), checks: draft.checks, estSec: draft.estSec };
+    p.shots = draft.shots;
     p.gates.storyboard = { approved: false };
     p.gates.cost = { approved: false };
     p.cost = undefined;
     p.video = undefined;
-    log(p, `Wrote a ${p.shots.length}-shot storyboard.`);
+    const passed = draft.checks.filter((c) => c.passed).length;
+    log(p, `Adapted the chapter (${preset.name}): ${draft.sheet.episodes.length} episode(s) planned, ${draft.beats.length} beats and ${p.shots.length} shots for episode 1, ${passed}/${draft.checks.length} checks passed${rewrites ? " after 1 rewrite" : ""}.`);
   });
   return {
-    shots: p.shots.map((s) => ({ id: s.id, scene: s.scene, characters: s.characters, narration: s.narration, dialogue: s.dialogue.length })),
+    preset: preset.id,
+    episodes: p.adaptation!.episodes.map((e) => ({ n: e.n, title: e.title, hook: e.hook, cliffhanger: e.cliffhanger })),
+    beats: p.adaptation!.beats.map((b) => ({ id: b.id, fn: b.fn, intensity: b.intensity, invented: b.invented, purpose: b.purpose })),
+    adaptationLog: p.adaptation!.log,
+    failedChecks: p.adaptation!.checks.filter((c) => !c.passed).map((c) => `${c.id}: ${c.detail}`),
+    estSec: Math.round(p.adaptation!.estSec),
+    shots: p.shots.map((s) => ({ id: s.id, beat: s.beatId, scene: s.scene, narration: s.narration, dialogue: s.dialogue.length, overlay: s.overlay })),
     next: computePlan(p).next_action,
   };
 }
 
-export async function updateShot(input: { id: string; visual?: string; camera?: string; narration?: string; dialogue?: { speaker: string; line: string }[] }) {
+export async function updateShot(input: { id: string; visual?: string; camera?: string; narration?: string; dialogue?: { speaker: string; line: string }[]; overlay?: string }) {
   const p = await updateProject((p) => {
     const s = p.shots.find((s) => s.id === input.id);
     if (!s) throw new Error(`Unknown shot ${input.id}`);
@@ -418,7 +543,8 @@ export async function composeFinalVideo() {
   const result = await composeVideo(p0);
   const p = await updateProject((p) => {
     p.video = result.video;
-    log(p, `Composed the video (${result.durationSec.toFixed(1)} s${result.subtitles ? ", subtitles burned in" : ", subtitles as .srt"}).`);
+    const music = result.music.length ? `, music: ${result.music.map((m) => m.role).join(" > ")}` : ", no music (bgm library empty)";
+    log(p, `Composed the video (${result.durationSec.toFixed(1)} s${result.subtitles ? ", subtitles burned in" : ", subtitles as .srt"}${music}).`);
   });
-  return { video: p.video, durationSec: result.durationSec, subtitles: result.subtitles, next: computePlan(p).next_action };
+  return { video: p.video, durationSec: result.durationSec, subtitles: result.subtitles, music: result.music, next: computePlan(p).next_action };
 }

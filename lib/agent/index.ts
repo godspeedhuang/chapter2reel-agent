@@ -58,9 +58,22 @@ const tools = [
     execute: safe((a) => t.generateCharacterSheets(a)),
   }),
   defineTool({
+    name: "list_presets",
+    description: "List the genre presets (house styles for the short-drama adaptation: beat template, hook types, shot grammar, music pack).",
+    parameters: z.object({}),
+    execute: safe(async () => t.listPresets()),
+  }),
+  defineTool({
+    name: "set_preset",
+    description: "Set the genre preset the editor chose (system, cultivation, apocalypse, mystery, romance). Clears the current storyboard.",
+    parameters: z.object({ id: z.string() }),
+    execute: safe((a) => t.setPreset(a)),
+  }),
+  defineTool({
     name: "write_storyboard",
-    description: "Write the shot list (default 8 shots) from the chapter and the approved character cards.",
-    parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional() }),
+    description:
+      "Adapt the chapter into short-drama form with the genre preset (guessed from the chapter if none is set): an episode plan, a beat sheet for episode 1 with source quotes and an adaptation log for the author, then the shot list (default 8 shots). Code checks the hook, cliffhanger, runtime, source fidelity and genre rules, and rewrites once if hard checks fail. Pass note to steer it, e.g. 'open on the duel'.",
+    parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional(), note: z.string().optional() }),
     execute: safe((a) => t.writeStoryboard(a)),
   }),
   defineTool({
@@ -72,6 +85,7 @@ const tools = [
       camera: z.string().optional(),
       narration: z.string().optional(),
       dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })).optional(),
+      overlay: z.string().optional(),
     }),
     execute: safe((a) => t.updateShot(a)),
   }),
@@ -118,7 +132,8 @@ How you work:
 4. If a tool returns "error", read it, fix the cause if you can, otherwise explain it plainly.
 5. If the user asks for a change (edit a character, rewrite a shot, redraw a panel), use the edit tools, then continue from the plan.
 6. A user message may end with <selected kind="shot|sheet" id="..."> tags: workspace items the user attached (a shot, or a character sheet "id:state"), with their current details. Edit requests in that message, like "make her expression colder", refer to them. Do not repeat the tags back. For each attached item: redraw only that item with regenerate_shot or generate_character_sheets (ids: [that id], note: the request). If an item has no image yet, edit its text with update_shot or update_character instead. Redraws need the approved cost; before one, say it costs about $0.04, at most $0.12 with critic retries.
-7. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
+7. Roles: the platform's editor is your user. The novel's author has licensed the work and owns its canon: when asking for the characters approval, say it is the author's check (faithful looks and personality). When asking for the storyboard approval, summarize the genre preset, the episode-1 hook and cliffhanger, any invented beats and any failed checks, and point out that the adaptation log explains each change for the author.
+8. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;
 
