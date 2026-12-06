@@ -1,66 +1,55 @@
-# Storyboard and music: from web-novel storytelling to short-drama storytelling
+# Storyboard and music: a short-drama editor inside the pipeline
 
-Owner: Erich. Code: `lib/presets/`, `lib/adapt/checks.ts`, `lib/tools/prompts.ts` (`beatSheetPrompt`, `storyboardPrompt`), `writeStoryboard` in `lib/tools/index.ts`, `lib/media/bgm.ts`, `bgm/`.
+Owner: Erich. Code: `lib/adapt/brief.ts` (guidance and direction), `storyboardPrompt` and `editorReviewPrompt` in `lib/tools/prompts.ts`, `writeStoryboard` and `setDirection` in `lib/tools/index.ts`, `lib/adapt/checks.ts` (measurements), `lib/presets/` (genre references), `lib/media/bgm.ts` and `bgm/` (music), `scripts/compare-storyboard.ts` and `scripts/two-cuts.ts` (evaluation).
 
-## Who uses it
+## What changed, and what did not
 
-Same stakeholder as Project 1: the platform (Royal Road's content and IP team) buys and runs the tool. The novel's author licenses the work and checks canon.
+The pipeline is the same: load chapter, characters (gate), sheets, storyboard (gate), cost (gate), render, voice, compose. The storyboard step still takes the chapter and the approved cast and returns shots. Only how it writes them changed:
 
-| Gate | Reviewer | Looks at |
+1. **The writer drafts with a short-drama editor's knowledge** (`SHORT_DRAMA_GUIDE`) and the editor's **direction** (three dials). It returns the episode plan for the chapter, the beats of episode 1, an adaptation log for the author, and the shots (now with an explicit shot size).
+2. **A short-drama editor agent reviews the draft**, with the code measurements as facts, and writes at most 5 notes from the viewer's side ("I would swipe here because...").
+3. **The writer revises once** if the editor asks for it. No loop, no forced rewrite.
+
+The human editor sees the notes, the hints and the adaptation log at the existing storyboard gate. No new human step. Cost: two or three text calls instead of one, a few cents.
+
+Guidance, not rules: the model decides how to apply it. The only firm limits are about 60 seconds, only approved characters, and invented material marked.
+
+## Business framing
+
+The novel platform incubates IP cheaply and shows which stories readers follow (Project 1 picks them). The short drama is a second revenue stream on the same IP, sold on attention: free, ad-supported vertical platforms (Hongguo is the reference) judge an episode by how many viewers stay past 3 seconds, finish it, and tap the next episode (often through an ad). Each format grows the other; a drama that sends viewers back to the novel is a bonus, not the purpose. The author licenses the work and checks canon at the characters gate.
+
+## The guidance (what the editor knows)
+
+- Attention: open in motion, the lead's want by about 10 s, something new keeps arriving, payoff before the end, cut on the peak.
+- The screen: upright phone, often muted. Faces and close-ups, subtitles and picture carry the story, novel-only material (system windows, stats, technique names) as on-screen overlay.
+- Translation: inner monologue becomes a face or a line, side plots go, a line or two of narration keeps the author's voice, the core moment is findable in the chapter.
+- Taste: the story's own appeal matters more than any formula; formula with nothing of the book in it is what viewers swipe past.
+- One chapter is not one episode: the writer plans episodes by how much happens.
+
+## Direction (three dials, set with `set_direction`)
+
+| Dial | Options | Effect |
 |---|---|---|
-| characters | the author | looks and personality faithful to the novel |
-| storyboard | the platform editor | genre preset, episode plan, beat curve, failed checks, adaptation log (the author can veto changes that break a character) |
-| cost | the platform | the spend |
+| audience | thrill (short-drama viewers who come for payoff), emotion, fans (readers of the novel) | what the payoff is and how much of the author's narration stays (hint: at most 30%, 40%, 50%) |
+| pace | fast, medium | how often something new arrives |
+| latitude | faithful, balanced, bold | how far the writer may restructure or invent |
 
-## Why a separate adaptation step
+Each dial becomes a few sentences of direction in the prompt. For "thrill", a chapter whose appeal is cleverness or warmth keeps that appeal and stages it as the payoff instead of gaining a fight it does not have.
 
-A web novel builds slowly through prose and inner thoughts; a vertical short drama (about 60 s per episode on platforms like Hongguo) opens on the conflict and ends on a cliffhanger. One chapter is not one episode. The old prompt squeezed a whole chapter into 8 shots in one call. Now `write_storyboard` runs:
+## Measurements (hints)
 
-1. **Beat sheet (narrative layer):** emotional-moment candidates with quotes, an episode plan (1 to 3 episodes per chapter), and for episode 1 a beat sheet (hook, setup, escalation, payoff, cliffhanger) where every beat cites a verbatim quote or is marked invented, plus an adaptation log for the author.
-2. **Shots (visual layer):** shots in beat order, each with `beatId`, controlled `tags` and an optional `overlay` (on-screen text such as a system window).
-3. **Code checks**, then one rewrite with the failures as notes if a hard check fails.
+Runtime, hook first, cliffhanger last, intensity range, shot-size variety, cast size, beats sourced, dialogue from the chapter, narration share against the audience's target, shots in beats, and the genre reference check. They go to the editor agent as facts and to the human editor as hints. None of them forces a rewrite.
 
-Shot durations now follow the word count (2.6 words per second), not the model's guess.
+## Genre references
 
-## Adaptation operators
-
-| Operator | What it does |
-|---|---|
-| find-hook | pick the episode's single core emotional moment |
-| front-load | move it (or a flash-forward of it) to the first 3 seconds |
-| externalize | inner monologue becomes faces, actions, short lines, overlays |
-| compress | cut side plots, merge scenes and minor characters |
-| amplify | sharpen the conflict and the payoff |
-| cut-at-peak | end on the peak, the rest goes to the next episode |
-
-Every applied operator is logged with what changed, why, and the source text.
-
-## Three layers of control
-
-- **L1 short-drama rules** (all genres, `SHORT_DRAMA_RULES`): 50 to 70 s, hook first at intensity 7+, cliffhanger last near the peak, at most 4 characters, beats sourced, narration at most 40% of spoken words.
-- **L2 web-novel translation rules** (`TRANSLATE_RULES`): no read-out monologues, one sentence of world-building at most, one flashback shot at most, drop author notes.
-- **L3 genre presets** (`PRESETS`), picked by the editor like a visual style and guessed from Royal Road tags or chapter keywords:
-
-| Preset | Payoff | Genre check |
-|---|---|---|
-| system (LitRPG, Progression) | numbers jump | a system window as overlay |
-| cultivation (Xianxia, Wuxia) | face-slap | a reaction shot at or after the payoff |
-| apocalypse (Survival, Kingdom Building) | resources gained | a number on screen |
-| mystery (Horror, Mystery) | reveal | a held silence |
-| romance | heart-flutter | shot / reverse shot |
-
-## Checks
-
-`runtime`, `hook_first`, `cliffhanger_last`, `cast_size`, `beats_sourced`, `narration_share`, `shots_in_beats` and the genre check are hard (one rewrite). `arc_moves` and `dialogue_from_source` are reported only. Results are stored in `project.adaptation.checks` and shown above the storyboard.
+`lib/presets` holds five genre references (system, cultivation, apocalypse, mystery, romance): hook types, a typical beat shape, shot grammar, a music pack. The writer gets the matching one as reference material; it also picks the music pack.
 
 ## Music
 
-Music follows beats, not shots: each beat names a music role, consecutive shots with the same role share a segment, the cliffhanger stinger comes after a short silence, and music ducks under speech. Tracks come from `bgm/library.json`, built once offline (see `bgm/README.md`).
+Music follows beats: each beat names a music role, consecutive shots with the same role share a segment, the cliffhanger stinger comes after a short silence, music ducks under speech. Tracks come from `bgm/library.json` (built offline, see `bgm/README.md`; `scripts/bgm-generate.ts` fills it with Lyria). An empty library means voice only.
 
-## Evaluation plan
+## Evaluation
 
-- `pnpm tsx --env-file-if-exists=.env.local scripts/compare-storyboard.ts [chapter.json ...]` runs the old one-call prompt (kept verbatim in the script) and the two-step adaptation on the same chapter, scores both with the same blind LLM judge, and writes `data/eval/storyboard-compare.md`. Text calls only, a few cents per chapter.
-- Baseline: the old one-call prompt vs the two-step adaptation, same model, one chapter per preset.
-- Automatic: pass rate of every check, per preset.
-- Blind human rating: which version makes you want the next episode; does the music fit.
-- Failure modes to show: a chapter with no conflict (forced hook), mixed genres (wrong preset), dialogue-heavy chapters that overrun 70 s.
+- `scripts/compare-storyboard.ts`: the original prompt (kept verbatim) vs the guided writer plus editor agent on the same chapter, scored by the same blind LLM judge, plus measurements. Writes `data/eval/storyboard-compare.md`.
+- `scripts/two-cuts.ts`: the same chapter written for readers of the novel and for short-drama viewers, side by side. Writes `data/eval/two-cuts.md`.
+- Failure modes to show: a chapter with no conflict (the hook has to be found, not forced), dialogue-heavy chapters that overrun 70 s, the editor agent asking for changes that drift from the book.
