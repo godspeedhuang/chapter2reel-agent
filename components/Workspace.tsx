@@ -220,48 +220,55 @@ function Selectable({ sel, className = "", children }: { sel: Selection; classNa
 
 const FN_LABEL: Record<string, string> = { hook: "Hook", setup: "Setup", escalation: "Escalation", payoff: "Payoff", cliffhanger: "Cliffhanger" };
 
-/** The narrative layer the editor approves: preset, episode plan, beat curve, checks, adaptation log. */
+const AUDIENCE_LABEL: Record<string, string> = { thrill: "Short-drama viewers (payoff)", emotion: "Emotion and relationships", fans: "Readers of the novel" };
+
+/** What the editor reviews with the storyboard: direction, episode plan, beat curve, editor-agent notes, hints, adaptation log. */
 function AdaptationPanel({ p }: { p: Project }) {
   const a = p.adaptation;
   if (!a) return null;
-  const failed = a.checks.filter((c) => !c.passed);
+  const hints = a.checks.filter((c) => !c.passed);
+  const d = p.direction;
   return (
     <section className="mb-5 grid gap-4 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-4 lg:grid-cols-3">
       <div>
-        <h3 className="mb-1 text-sm font-semibold">Episode plan</h3>
+        <h3 className="mb-1 text-sm font-semibold">Direction and episode plan</h3>
         <p className="mb-2 text-xs text-[var(--muted)]">
-          Preset: {getPreset(p.presetId)?.name ?? p.presetId ?? "auto"}. About {Math.round(a.estSec)} s for episode 1.
+          {d ? `${AUDIENCE_LABEL[d.audience]}, ${d.pace} pace, ${d.latitude} adaptation.` : "Default direction."} Reference: {getPreset(p.presetId)?.name ?? "auto"}. About {Math.round(a.estSec)} s for episode 1.
         </p>
         {a.episodes.map((e) => (
           <p key={e.n} className="mb-1 text-xs">
             <b>Ep {e.n}: {e.title}.</b> Hook: {e.hook} Ends on: {e.cliffhanger}
           </p>
         ))}
-      </div>
-      <div>
-        <h3 className="mb-2 text-sm font-semibold">Beats (episode 1)</h3>
+        <h3 className="mb-2 mt-3 text-sm font-semibold">Beats (episode 1)</h3>
         {a.beats.map((b) => (
-          <div key={b.id} className="mb-1.5 text-xs" title={b.sourceQuote ? `Source: "${b.sourceQuote}"` : "Invented: not in the chapter"}>
-            <div className="flex items-center gap-2">
-              <span className="w-24 shrink-0 font-medium">{b.id} {FN_LABEL[b.fn]}</span>
-              <span className="h-2 rounded bg-[var(--accent)]" style={{ width: `${b.intensity * 8}%` }} />
-              <span className="text-[var(--muted)]">{b.intensity}</span>
-              {b.invented && <span className="rounded border border-[var(--line)] px-1 text-[10px]">invented</span>}
-            </div>
-            <p className="ml-[6.5rem] text-[var(--muted)]">{b.purpose}</p>
+          <div key={b.id} className="mb-1 flex items-center gap-2 text-xs" title={b.sourceQuote ? `Source: "${b.sourceQuote}"` : "Invented: not in the chapter"}>
+            <span className="w-24 shrink-0 font-medium">{b.id} {FN_LABEL[b.fn]}</span>
+            <span className="h-2 rounded bg-[var(--accent)]" style={{ width: `${b.intensity * 8}%` }} />
+            <span className="text-[var(--muted)]">{b.intensity}</span>
+            {b.invented && <span className="rounded border border-[var(--line)] px-1 text-[10px]">invented</span>}
           </div>
         ))}
       </div>
       <div>
         <h3 className="mb-1 text-sm font-semibold">
-          Checks {a.checks.length - failed.length}/{a.checks.length}
+          Short-drama editor notes{a.revised ? " (applied in a revision)" : ""}
         </h3>
-        {failed.map((c) => (
-          <p key={c.id} className="text-xs text-[var(--muted)]">
-            Failed {c.id}: {c.detail}
+        {(a.editorNotes ?? []).length === 0 && <p className="text-xs text-[var(--muted)]">No notes: ready as drafted.</p>}
+        {(a.editorNotes ?? []).map((n, i) => (
+          <p key={i} className="mb-1.5 text-xs">
+            <b>{n.shotId || "Episode"}</b>: {n.problem} <span className="text-[var(--muted)]">Fix: {n.fix}</span>
           </p>
         ))}
-        <h3 className="mb-1 mt-3 text-sm font-semibold">Adaptation log (for the author)</h3>
+        {hints.length > 0 && <h3 className="mb-1 mt-3 text-sm font-semibold">Hints</h3>}
+        {hints.map((c) => (
+          <p key={c.id} className="text-xs text-[var(--muted)]">
+            {c.detail}
+          </p>
+        ))}
+      </div>
+      <div>
+        <h3 className="mb-1 text-sm font-semibold">Adaptation log (for the author)</h3>
         {a.log.map((l, i) => (
           <p key={i} className="mb-1 text-xs">
             <b>{l.op}</b>: {l.what} <span className="text-[var(--muted)]">({l.why})</span>
@@ -302,6 +309,7 @@ function StoryboardView({ p }: { p: Project }) {
           <p className="text-xs text-[var(--muted)]">
             {s.scene} · {s.camera}
           </p>
+          {s.shotSize && <p className="mt-1 text-xs text-[var(--muted)]">{s.shotSize}</p>}
           {s.overlay && <p className="mt-1 rounded bg-[var(--bg)] px-2 py-1 font-mono text-xs">{s.overlay}</p>}
           {s.narration && <p className="mt-1 text-sm italic">“{s.narration}”</p>}
           {s.dialogue.map((d, i) => (
