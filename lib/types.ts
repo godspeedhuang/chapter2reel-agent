@@ -33,6 +33,56 @@ export interface Character {
   states: CharacterState[];
 }
 
+/** Dramatic function of a beat in a ~60 s vertical episode. */
+export type BeatFn = "hook" | "setup" | "escalation" | "payoff" | "cliffhanger";
+/** Music role a beat asks for. The genre preset maps each role to tracks in bgm/library.json. */
+export type CueRole = "hook" | "build" | "tension" | "payoff" | "cliffhanger";
+/** Adaptation operators: how web-novel storytelling is turned into short-drama storytelling. */
+export type AdaptOp = "find-hook" | "front-load" | "externalize" | "compress" | "amplify" | "cut-at-peak";
+/** Controlled shot tags that genre checks look for. */
+export type ShotTag = "reaction" | "ui-overlay" | "before-after" | "reverse-shot" | "silence" | "flashback";
+
+export interface Beat {
+  id: string; // "B1"
+  fn: BeatFn;
+  /** What this beat must make the viewer feel or learn. */
+  purpose: string;
+  /** 0 to 10. The curve across beats is the episode's emotional arc. */
+  intensity: number;
+  /** Short verbatim quote from the chapter that this beat is based on. Empty only when invented. */
+  sourceQuote: string;
+  /** True when the beat is new material, not in the chapter. The author must see these. */
+  invented: boolean;
+  musicRole: CueRole;
+  targetSec: number;
+}
+
+/** One adaptation decision, written for the author and the editor to review. */
+export interface AdaptationNote {
+  op: AdaptOp;
+  what: string;
+  why: string;
+  /** Short quote of the affected source text, if any. */
+  source?: string;
+}
+
+export interface EpisodePlanItem {
+  n: number;
+  title: string;
+  hook: string;
+  cliffhanger: string;
+  /** Which part of the chapter this episode covers, in plain words. */
+  covers: string;
+}
+
+export interface CheckResult {
+  id: string;
+  passed: boolean;
+  /** Hard checks trigger one automatic rewrite; soft checks are only reported. */
+  hard: boolean;
+  detail: string;
+}
+
 export interface DialogueLine {
   speaker: string; // character id
   line: string;
@@ -52,6 +102,11 @@ export interface Shot {
   /** Do not use the previous shot as a reference (scene change). */
   sceneBreak: boolean;
   durationSec: number;
+  /** Beat this shot belongs to. */
+  beatId?: string;
+  tags?: ShotTag[];
+  /** On-screen text drawn over the panel, e.g. a system window "[Skill acquired]" or a countdown. */
+  overlay?: string;
   image?: string;
   review?: ImageReview;
   attempts?: number;
@@ -93,9 +148,20 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   style: string;
+  /** Genre preset id (lib/presets). Picked from the chapter, editable by the editor. */
+  presetId?: string;
   aspect: "9:16";
   chapter?: Chapter;
   characters: Character[];
+  /** Short-drama adaptation of the chapter: episode plan, beat sheet for episode 1, decisions, checks. */
+  adaptation?: {
+    episodes: EpisodePlanItem[];
+    beats: Beat[];
+    log: AdaptationNote[];
+    checks: CheckResult[];
+    /** Estimated spoken runtime of episode 1 in seconds. */
+    estSec: number;
+  };
   shots: Shot[];
   gates: Record<GateId, { approved: boolean; at?: string; note?: string }>;
   cost?: CostEstimate;
