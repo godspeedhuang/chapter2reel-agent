@@ -1,4 +1,5 @@
-import { type GenrePreset, SHORT_DRAMA_RULES, TRANSLATE_RULES, presetBrief } from "../presets";
+import { type Direction, SHORT_DRAMA_GUIDE, directionText } from "../adapt/brief";
+import { type GenrePreset, presetBrief } from "../presets";
 import type { Beat, Character, CharacterState, Project, Shot } from "../types";
 
 export function charactersPrompt(p: Project) {
@@ -20,82 +21,86 @@ ${p.chapter?.text}
 """`;
 }
 
-// Storyboard = two steps. Step 1 adapts the chapter into a short-drama beat sheet (the narrative layer
-// the editor approves); step 2 turns the beats into shots (the visual layer). See docs/storyboard.md.
+// Storyboard: one writing call with the short-drama editor's guidance and the editor's direction
+// (lib/adapt/brief.ts), then the editor agent reviews the draft and the writer revises once.
+// See docs/storyboard.md.
 
-const ADAPT_OPS = `Adaptation operators (web-novel storytelling to short-drama storytelling). Log every one you apply:
-- find-hook: pick the single most emotional, most visual moment as the episode's core.
-- front-load: move that moment (or a flash-forward of it) to the first 3 seconds, then rewind.
-- externalize: turn inner monologue and description into faces, actions, short lines or on-screen overlays.
-- compress: cut side plots, merge scenes and minor characters.
-- amplify: sharpen the conflict, make each character's label obvious, make the payoff explicit.
-- cut-at-peak: end the episode at the emotional peak, not where the chapter ends; the rest goes to the next episode.`;
+const SHOT_FIELDS = `Each shot:
+- id: "S01", "S02", ...
+- beatId: the beat it belongs to (B1, B2, ...).
+- scene: a short location label; reuse the exact same label for shots in the same place.
+- visual: what we see (composition, action, expression, lighting, background). Do NOT describe faces, hair or clothing; those come from the reference sheets. No text in the image.
+- shotSize: extreme-wide | wide | medium | close-up | extreme-close-up.
+- camera: movement and angle, e.g. "slow push in, low angle".
+- narration: voice-over in the novel's voice, or "".
+- dialogue: lines, mostly from the chapter. speaker must be a character id from the cast.
+- characters: ids on screen, as "id" or "id:stateId" for a non-default state. Use only ids from the cast.
+- tags: any of reaction, ui-overlay, before-after, reverse-shot, silence, flashback, when they apply.
+- overlay: short on-screen text (a system window, a countdown, a technique name), or "".
+- sceneBreak: true when the location or time changes from the previous shot.
+- durationSec: 3 to 10.`;
 
-export function beatSheetPrompt(p: Project, preset: GenrePreset, fixNotes: string[] = []) {
-  const cast = p.characters.map((c) => `- ${c.id} (${c.name}, ${c.role}): ${c.personality}`).join("\n");
-  return `You are the head writer of a vertical short-drama platform (episodes of about 60 seconds, viewers swipe away within 3 seconds if nothing happens).
-A web-novel chapter has been licensed from its author. Adapt it: web novels build slowly through prose and inner thoughts; short dramas start at the conflict and end on a cliffhanger.
+function castList(p: Project) {
+  return p.characters.map((c) => `- ${c.id} (${c.name}, ${c.role}): ${c.personality}; states: ${c.states.map((s) => s.id).join(", ")}`).join("\n");
+}
 
-Do three things:
-1. candidates: list 3 to 8 emotional moments in the chapter, each with a short verbatim quote and an intensity from 0 to 10.
-2. episodes: split the chapter into 1 to 3 episodes of about 60 seconds. Each has a title, its hook, its cliffhanger and which part of the chapter it covers. Most chapters hold more than one episode; do not force the whole chapter into one.
-3. For EPISODE 1 only: beats (4 to 7) and adaptationLog.
-   Each beat: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity (0 to 10), sourceQuote (a verbatim phrase of 5 to 25 words copied exactly from the chapter), invented (true only if the beat is not in the chapter; then sourceQuote is ""), musicRole (hook | build | tension | payoff | cliffhanger), targetSec (beats sum to 50 to 70).
-   adaptationLog: one entry per decision, written so the novel's author understands what changed and why: op, what, why, source (short quote of the affected text, or "").
+export function storyboardPrompt(p: Project, preset: GenrePreset, direction: Direction, targetShots: number, notes: string[] = [], previous?: string) {
+  return `You are the head writer of a vertical short-drama adaptation of a licensed web novel. Write episode 1 as a storyboard.
 
-${ADAPT_OPS}
+${SHORT_DRAMA_GUIDE}
 
-Short-drama rules (checked by code):
-${SHORT_DRAMA_RULES.map((r) => `- ${r}`).join("\n")}
+Direction from the platform editor for this cut:
+${directionText(direction)}
 
-Web-novel translation rules:
-${TRANSLATE_RULES.map((r) => `- ${r}`).join("\n")}
-
+Reference, not rules (use what helps this story, ignore what does not):
 ${presetBrief(preset)}
 
-Approved cast (the author has signed off on these characters; do not add new ones):
-${cast}
-${fixNotes.length ? `\nThe last draft failed these checks. Fix them:\n${fixNotes.map((n) => `- ${n}`).join("\n")}\n` : ""}
+What to write:
+1. episodes: how this chapter splits into episodes of about 60 seconds (1 to 3), each with a title, its hook, its cliffhanger and which part of the chapter it covers. Decide by how much happens, not by the chapter boundary.
+2. For episode 1:
+   - beats (3 to 7): the turns of the episode. Each: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity 0 to 10, sourceQuote (5 to 25 words copied exactly from the chapter, or "" if invented), invented (true or false), musicRole (hook | build | tension | payoff | cliffhanger), targetSec.
+   - adaptationLog: each choice the author should know about (op: find-hook | front-load | externalize | compress | amplify | cut-at-peak; what; why; source quote or "").
+   - shots: about ${targetShots} shots in beat order, 50 to 70 seconds of speech in total (about 130 to 180 spoken words).
+${SHOT_FIELDS}
+
+Firm limits: about 60 seconds; only characters from the cast; mark anything invented.
+
+Cast (approved by the author):
+${castList(p)}
+${previous ? `\nYour previous draft:\n${previous}\n` : ""}${notes.length ? `\nNotes to address in this version:\n${notes.map((n) => `- ${n}`).join("\n")}\n` : ""}
 Chapter "${p.chapter?.chapterTitle}" from "${p.chapter?.title}":
 """
 ${p.chapter?.text}
 """`;
 }
 
-export function storyboardPrompt(p: Project, preset: GenrePreset, beats: Beat[], targetShots: number, fixNotes: string[] = []) {
-  const cast = p.characters
-    .map((c) => `- ${c.id} (${c.name}, ${c.role}); states: ${c.states.map((s) => s.id).join(", ")}`)
+/** The draft as compact text, for the editor agent and for the revision call. */
+export function storyboardDigest(beats: Beat[], shots: Shot[]) {
+  const b = beats.map((x) => `${x.id} ${x.fn} (intensity ${x.intensity}${x.invented ? ", invented" : ""}): ${x.purpose}`).join("\n");
+  const s = shots
+    .map((x) => `${x.id} [${x.beatId}] ${x.shotSize ?? ""} ${x.camera} | ${x.visual}${x.overlay ? ` | ON SCREEN: ${x.overlay}` : ""}${x.narration ? ` | VO: ${x.narration}` : ""}${x.dialogue.map((d) => ` | ${d.speaker}: ${d.line}`).join("")}`)
     .join("\n");
-  const beatList = beats
-    .map((b) => `- ${b.id} ${b.fn} (intensity ${b.intensity}, about ${b.targetSec} s): ${b.purpose}${b.sourceQuote ? ` | source: "${b.sourceQuote}"` : " | invented"}`)
-    .join("\n");
-  return `You are the storyboard artist for a vertical (9:16) anime motion comic, episode 1 of a short-drama adaptation.
-The beat sheet below is approved by the editor. Turn it into exactly ${targetShots} shots, in beat order. Every beat gets at least one shot; shot 1 belongs to the first beat and the last shot to the last beat.
+  return `Beats:\n${b}\nShots:\n${s}`;
+}
 
-Rules for each shot:
-- id: "S01", "S02", ...
-- beatId: the beat it belongs to (B1, B2, ...).
-- scene: a short location label; reuse the exact same label for shots in the same place.
-- visual: what we see (composition, action, expression, lighting, background). Do NOT describe faces, hair or clothing; those come from the reference sheets. No text in the image.
-- camera: shot size and movement. Match the intensity: wide or medium and slow for low intensity, close-up and faster push for high intensity.
-- narration: voice-over in the novel's voice, at most 1 short sentence, "" when the picture or dialogue carries it. Narration must stay under 40% of all spoken words.
-- dialogue: lines from the chapter, lightly trimmed. speaker must be a character id from the cast.
-- characters: ids on screen, as "id" or "id:stateId" for a non-default state. Use only ids from the cast.
-- tags: any of reaction, ui-overlay, before-after, reverse-shot, silence, flashback, when they apply.
-- overlay: short on-screen text drawn over the panel (a system window, a countdown, a technique name), or "".
-- sceneBreak: true when the location or time changes from the previous shot.
-- durationSec: 3 to 10.
-Spoken text (narration plus dialogue) totals 130 to 180 words, so the episode runs 50 to 70 seconds.
+export function editorReviewPrompt(p: Project, direction: Direction, digest: string, measured: string[]) {
+  return `You are a senior development editor at a vertical short-drama platform. You have greenlit hundreds of episodes and you know what makes viewers stay, finish and tap the next one.
 
-${presetBrief(preset)}
+${SHORT_DRAMA_GUIDE}
 
-Beat sheet:
-${beatList}
+Direction for this cut:
+${directionText(direction)}
 
-Cast:
-${cast}
-${fixNotes.length ? `\nThe last draft failed these checks. Fix them:\n${fixNotes.map((n) => `- ${n}`).join("\n")}\n` : ""}
-Chapter "${p.chapter?.chapterTitle}" from "${p.chapter?.title}" (for exact dialogue):
+Read this storyboard draft of episode 1, adapted from the chapter below. Write at most 5 notes, the ones that would most improve retention, completion and next-episode taps while keeping the book's characters and voice. Each note: shotId (or "" for the whole episode), problem (what a viewer would feel, e.g. "I would swipe here because..."), fix (a concrete suggestion). Praise nothing; skip what already works.
+verdict: "ship" if it is ready as is, "revise" if the notes are worth another pass.
+
+Measured by code (facts, not opinions):
+${measured.map((m) => `- ${m}`).join("\n")}
+
+Draft:
+${digest}
+
+Chapter "${p.chapter?.chapterTitle}":
 """
 ${p.chapter?.text}
 """`;
@@ -118,7 +123,7 @@ Style: ${p.style}.
 ${refs}${prev}
 Draw every character exactly as in their reference sheet (same face, hair, eyes, outfit).
 Location: ${shot.scene}.
-Camera: ${shot.camera}.
+Camera: ${shot.shotSize ? `${shot.shotSize} shot, ` : ""}${shot.camera}.
 What happens: ${shot.visual}` + fixNotes.map((n) => `\nFix from the last attempt: ${n}`).join("");
 }
 
