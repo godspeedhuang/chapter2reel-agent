@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { promisify } from "node:util";
 import { projectDir, resolveInProject } from "../store";
-import type { Project } from "../types";
+import type { Project, Shot } from "../types";
+import { loadLibrary, musicMixArgs, planMusic } from "./bgm";
 
 // FFmpeg runs with fixed arguments built from the storyboard. The agent never writes commands.
 
@@ -54,6 +55,32 @@ function kenBurns(i: number, frames: number) {
   return `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='${zoom}':x='${x}':y='${y}':d=1:s=${W}x${H}:fps=${FPS},format=yuv420p`;
 }
 
+/** Length of a shot in the final video: its voice track plus a short tail. */
+export function clipSeconds(shot: Shot) {
+  return Math.max(2.5, (shot.audioDurationSec ?? shot.durationSec) + 0.4);
+}
+
+/** drawtext filters for shot overlays (system windows, countdowns). Text goes through files, so no escaping. */
+async function overlayFilters(p: Project, work: string) {
+  const filters: string[] = [];
+  let t = 0;
+  for (const shot of p.shots) {
+    const d = clipSeconds(shot);
+    if (shot.overlay) {
+      const f = path.join(work, `overlay-${shot.id}.txt`);
+      await fs.writeFile(f, shot.overlay);
+      // Shrink long overlays so they fit the 1080 px width.
+      const size = Math.max(28, Math.min(60, Math.round(1800 / Math.max(1, shot.overlay.length))));
+      const fp = f.replace(/\\/g, "/").replace(/:/g, "\\:");
+      filters.push(
+        `drawtext=textfile='${fp}':fontcolor=white:fontsize=${size}:box=1:boxcolor=0x0B1E3Acc:boxborderw=28:x=(w-text_w)/2:y=h*0.18:enable='between(t,${(t + 0.3).toFixed(2)},${(t + d - 0.2).toFixed(2)})'`,
+      );
+    }
+    t += d;
+  }
+  return filters;
+}
+
 export async function composeVideo(p: Project) {
   const bin = await ffmpeg();
   const work = path.join(projectDir(), "render");
@@ -64,7 +91,7 @@ export async function composeVideo(p: Project) {
   const srt: string[] = [];
   let t0 = 0;
   for (const [i, shot] of p.shots.entries()) {
-    const dur = Math.max(2.5, (shot.audioDurationSec ?? shot.durationSec) + 0.4);
+    const dur = clipSeconds(shot);
     const frames = Math.round(dur * FPS);
     const out = path.join(work, `${shot.id}.mp4`);
     await run(bin, [
@@ -85,6 +112,20 @@ export async function composeVideo(p: Project) {
   const joined = path.join(work, "joined.mp4");
   await run(bin, ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", joined]);
 
+  // Background music under the voice, planned from the beats (skipped when the library is empty).
+  let music: { role: string; track: string; start: number; end: number }[] = [];
+  const segments = planMusic(p, p.shots.map(clipSeconds), await loadLibrary());
+  if (segments.length) {
+    const withMusic = path.join(work, "joined-music.mp4");
+    try {
+      await run(bin, musicMixArgs(joined, segments, withMusic), { maxBuffer: 1 << 24 });
+      await fs.rename(withMusic, joined);
+      music = segments.map((s) => ({ role: s.role, track: s.trackId, start: +s.start.toFixed(1), end: +s.end.toFixed(1) }));
+    } catch (e) {
+      console.warn("Music mix failed, keeping voice only:", (e as Error).message.slice(0, 300));
+    }
+  }
+
   const srtPath = path.join(projectDir(), "output", "subtitles.srt");
   await fs.mkdir(path.dirname(srtPath), { recursive: true });
   await fs.writeFile(srtPath, srt.join("\n"));
@@ -92,14 +133,22 @@ export async function composeVideo(p: Project) {
   const rel = `output/final-${Date.now()}.mp4`;
   const finalPath = resolveInProject(rel);
   let subtitles = true;
+  const overlays = await overlayFilters(p, work);
+  const style = "FontName=Arial,FontSize=8,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=28,Alignment=2";
+  const escaped = srtPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  const burn = (vf: string[]) =>
+    run(bin, ["-y", "-i", joined, "-vf", vf.join(","), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", finalPath], { maxBuffer: 1 << 24 });
   try {
-    // Burn subtitles in. Needs an ffmpeg built with libass.
-    const style = "FontName=Arial,FontSize=8,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=28,Alignment=2";
-    const escaped = srtPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
-    await run(bin, ["-y", "-i", joined, "-vf", `subtitles='${escaped}':force_style='${style}'`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "copy", finalPath], { maxBuffer: 1 << 24 });
+    // Burn subtitles (needs libass) and overlays (needs drawtext) in.
+    await burn([`subtitles='${escaped}':force_style='${style}'`, ...overlays]);
   } catch {
     subtitles = false;
-    await fs.copyFile(joined, finalPath);
+    try {
+      if (!overlays.length) throw new Error("no overlays");
+      await burn(overlays);
+    } catch {
+      await fs.copyFile(joined, finalPath);
+    }
   }
-  return { video: rel, durationSec: t0, subtitles };
+  return { video: rel, durationSec: t0, subtitles, music };
 }

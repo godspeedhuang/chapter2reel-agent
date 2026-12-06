@@ -1,0 +1,4 @@
+{
+  "note": "Each track: id, file (relative to this folder), preset (system | cultivation | apocalypse | mystery | romance | any), role (hook | build | tension | payoff | cliffhanger), bpm, source, license. Tracks whose file is missing are skipped. See README.md.",
+  "tracks": []
+}
