@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getPreset } from "@/lib/presets";
 import type { Project } from "@/lib/types";
 import type { StageId, WorkflowPlan } from "@/lib/workflow/plan";
 import { type Selection, addSelection, isSelected, setAssistant, toggleSelection, useAssistant } from "./useAssistant";
@@ -217,15 +218,75 @@ function Selectable({ sel, className = "", children }: { sel: Selection; classNa
   );
 }
 
+const FN_LABEL: Record<string, string> = { hook: "Hook", setup: "Setup", escalation: "Escalation", payoff: "Payoff", cliffhanger: "Cliffhanger" };
+
+/** The narrative layer the editor approves: preset, episode plan, beat curve, checks, adaptation log. */
+function AdaptationPanel({ p }: { p: Project }) {
+  const a = p.adaptation;
+  if (!a) return null;
+  const failed = a.checks.filter((c) => !c.passed);
+  return (
+    <section className="mb-5 grid gap-4 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-4 lg:grid-cols-3">
+      <div>
+        <h3 className="mb-1 text-sm font-semibold">Episode plan</h3>
+        <p className="mb-2 text-xs text-[var(--muted)]">
+          Preset: {getPreset(p.presetId)?.name ?? p.presetId ?? "auto"}. About {Math.round(a.estSec)} s for episode 1.
+        </p>
+        {a.episodes.map((e) => (
+          <p key={e.n} className="mb-1 text-xs">
+            <b>Ep {e.n}: {e.title}.</b> Hook: {e.hook} Ends on: {e.cliffhanger}
+          </p>
+        ))}
+      </div>
+      <div>
+        <h3 className="mb-2 text-sm font-semibold">Beats (episode 1)</h3>
+        {a.beats.map((b) => (
+          <div key={b.id} className="mb-1.5 text-xs" title={b.sourceQuote ? `Source: "${b.sourceQuote}"` : "Invented: not in the chapter"}>
+            <div className="flex items-center gap-2">
+              <span className="w-24 shrink-0 font-medium">{b.id} {FN_LABEL[b.fn]}</span>
+              <span className="h-2 rounded bg-[var(--accent)]" style={{ width: `${b.intensity * 8}%` }} />
+              <span className="text-[var(--muted)]">{b.intensity}</span>
+              {b.invented && <span className="rounded border border-[var(--line)] px-1 text-[10px]">invented</span>}
+            </div>
+            <p className="ml-[6.5rem] text-[var(--muted)]">{b.purpose}</p>
+          </div>
+        ))}
+      </div>
+      <div>
+        <h3 className="mb-1 text-sm font-semibold">
+          Checks {a.checks.length - failed.length}/{a.checks.length}
+        </h3>
+        {failed.map((c) => (
+          <p key={c.id} className="text-xs text-[var(--muted)]">
+            Failed {c.id}: {c.detail}
+          </p>
+        ))}
+        <h3 className="mb-1 mt-3 text-sm font-semibold">Adaptation log (for the author)</h3>
+        {a.log.map((l, i) => (
+          <p key={i} className="mb-1 text-xs">
+            <b>{l.op}</b>: {l.what} <span className="text-[var(--muted)]">({l.why})</span>
+          </p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function StoryboardView({ p }: { p: Project }) {
   if (!p.shots.length) return <Empty>No storyboard yet. It comes after the character sheets.</Empty>;
   const names = new Map(p.characters.map((c) => [c.id, c.name]));
+  const beatFn = new Map((p.adaptation?.beats ?? []).map((b) => [b.id, b.fn]));
   return (
+    <>
+    <AdaptationPanel p={p} />
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-4">
       {p.shots.map((s) => (
         <div key={s.id} className="flex flex-col rounded-lg border border-[var(--line)] bg-[var(--panel)] p-3">
           <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-semibold">{s.id}</span>
+            <span className="font-semibold">
+              {s.id}
+              {s.beatId && <span className="ml-2 font-normal text-[var(--muted)]">{s.beatId} {FN_LABEL[beatFn.get(s.beatId) ?? ""] ?? ""}</span>}
+            </span>
             <Score score={s.review?.score} attempts={s.attempts} />
           </div>
           <Selectable sel={{ kind: "shot", id: s.id, label: s.id }} className="mb-2">
@@ -241,6 +302,7 @@ function StoryboardView({ p }: { p: Project }) {
           <p className="text-xs text-[var(--muted)]">
             {s.scene} · {s.camera}
           </p>
+          {s.overlay && <p className="mt-1 rounded bg-[var(--bg)] px-2 py-1 font-mono text-xs">{s.overlay}</p>}
           {s.narration && <p className="mt-1 text-sm italic">“{s.narration}”</p>}
           {s.dialogue.map((d, i) => (
             <p key={i} className="mt-1 text-sm">
@@ -251,6 +313,7 @@ function StoryboardView({ p }: { p: Project }) {
         </div>
       ))}
     </div>
+    </>
   );
 }
 
