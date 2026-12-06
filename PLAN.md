@@ -15,6 +15,7 @@ Deadline: Dec 8 (Demo Day Dec 9). Scope: 1 chapter → 6–10 shots → 60–90 
 - [x] Cloud Run deployed behind IAP (image `83a043b`); viewers = Google Group + OAuth test users
 
 ## Next
+- [ ] Storyboard adaptation layer (branch `storyboard-presets`, `docs/storyboard.md`): run it on the demo chapter with real text calls, fill `bgm/` for the cultivation preset, compare against the one-call baseline
 - [ ] Vertex quota caps (`infra/README.md` step 6)
 - [ ] Tune prompts on the demo chapter; check character consistency across shots
 - [ ] Fix the green critic score pill in `Workspace.tsx` (see `DESIGN.md`)
