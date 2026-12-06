@@ -271,6 +271,10 @@ function AdaptationPanel({ p }: { p: Project }) {
             {a.episodes.map((e) => (
               <p key={e.n} className="mb-1">Ep {e.n}: {e.title}. Hook: {e.hook} Ends on: {e.cliffhanger}</p>
             ))}
+            {a.chosenHook && <p className="mt-2"><b>Opening chosen:</b> {a.chosenHook}</p>}
+            {(a.hookCandidates ?? []).map((h, i) => (
+              <p key={i} className="text-[var(--muted)]">Candidate: {h.moment} ({h.why})</p>
+            ))}
             <b className="mt-2 block">Beats (episode 1)</b>
             {a.beats.map((b) => (
               <div key={b.id} className="mb-1 flex items-center gap-2" title={b.sourceQuote ? `Source: "${b.sourceQuote}"` : "Invented: not in the chapter"}>
