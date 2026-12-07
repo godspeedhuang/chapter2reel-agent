@@ -32,11 +32,11 @@ async function main() {
     md.push(`About ${Math.round(a.estSec)} s. Episode plan: ${a.episodes.map((e) => `Ep ${e.n} "${e.title}" (hook: ${e.hook}; ends on: ${e.cliffhanger})`).join(" / ")}`, "");
     const names = new Map(p.characters.map((c) => [c.id, c.name]));
     if (a.chosenHook) md.push(`Opening chosen: ${a.chosenHook}`, "");
-    md.push("| Shot | Beat | Size | What we see | Words |", "|---|---|---|---|---|");
+    md.push("| Shot | Beat | Sec | Size | What we see | Words |", "|---|---|---|---|---|---|");
     for (const s of p.shots) {
       const beat = a.beats.find((b) => b.id === s.beatId);
       const words = [s.overlay ? `[${s.overlay}]` : "", s.narration ? `VO: ${s.narration}` : "", ...s.dialogue.map((d) => `${names.get(d.speaker) ?? d.speaker}: ${d.line}${d.source ? " (dramatized)" : ""}`)].filter(Boolean).join(" / ");
-      md.push(`| ${s.id} | ${beat?.fn ?? ""} | ${s.shotSize ?? ""} | ${s.visual.replace(/\|/g, "/")} | ${words.replace(/\|/g, "/")} |`);
+      md.push(`| ${s.id} | ${beat?.fn ?? ""} | ${s.durationSec}${s.durationReason ? ` (${s.durationReason.replace(/\|/g, "/")})` : ""} | ${s.shotSize ?? ""} | ${s.visual.replace(/\|/g, "/")} | ${words.replace(/\|/g, "/")} |`);
     }
     const c = a.card;
     if (c) md.push("", `Decision card: ${c.logline}`, `- Opens: ${c.opening}`, `- Pays off: ${c.payoff}`, `- Ends: ${c.ending}`, ...c.viewerRisks.map((r) => `- Risk: ${r}`), ...c.canonChanges.map((r) => `- Change to the book: ${r}`), "");

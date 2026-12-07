@@ -97,6 +97,9 @@ function metrics(shots: Shot[], text: string) {
   return {
     shots: shots.length,
     estSec: Math.round(shots.reduce((t, s) => t + shotSeconds(s), 0)),
+    // What the composed video would run: each shot's planned length, or its speech if longer.
+    videoSec: Math.round(shots.reduce((t, s) => t + Math.max(s.durationSec || 0, shotSeconds(s)), 0)),
+    shotCount: shots.length,
     narrationShare: spoken ? Math.round((100 * narr) / spoken) : 0,
     dialogueFromSource: lines.length ? Math.round((100 * lines.filter((d) => inSource(d.line, src) || (!!d.source && inSource(d.source, src))).length) / lines.length) : 100,
     dialogueLines: lines.length,
@@ -119,7 +122,7 @@ async function runChapter(file?: string) {
   const base = await provider.json({ task: "baseline_storyboard", prompt: baselinePrompt(p, n), schema: BaselineOut, mock: () => ({ shots: [] }) as never });
   const baseShots = base.shots as Shot[];
 
-  const adapted = await t.writeStoryboard({ targetShots: n });
+  const adapted = await t.writeStoryboard({});
   const after = await loadProject();
   const preset = getPreset(after.presetId) ?? guessPreset(text);
 
@@ -156,7 +159,8 @@ async function main() {
       row("Judge prefers for clarity", 2 - r.wins.clarity, r.wins.clarity),
       row("Judge prefers for faithfulness", 2 - r.wins.faithful, r.wins.faithful),
       row("Judge would watch episode 2 after", 2 - r.wins.nextEpisode, r.wins.nextEpisode),
-      row("Estimated runtime (s)", b.metrics.estSec, a.metrics.estSec),
+      row("Episode length in the video (s)", b.metrics.videoSec, a.metrics.videoSec),
+      row("Shots", b.metrics.shotCount, a.metrics.shotCount),
       row("Narration share of spoken words (%)", b.metrics.narrationShare, a.metrics.narrationShare),
       row("Dialogue lines", b.metrics.dialogueLines, a.metrics.dialogueLines),
       row("Dialogue grounded in the chapter, verbatim or dramatized from a cited passage (%)", b.metrics.dialogueFromSource, a.metrics.dialogueFromSource),
