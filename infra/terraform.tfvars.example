@@ -35,9 +35,13 @@ image_tag      = "v1"
 # Step 6: Vertex quota caps (see README for how to find quota ids).
 vertex_quota_caps = [
   # The app never calls Veo (video); block it so a bug or a stray call cannot
-  # spend on it. Text and image models have no per-project quota (see README
-  # step 6); TTS already defaults to 10 requests/min.
+  # spend on it. The text model has no per-project quota (see README step 6);
+  # TTS already defaults to 10 requests/min.
   { name = "veo-3-1-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-generate-001" }, value = 0 },
   { name = "veo-3-1-fast-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-fast-generate-001" }, value = 0 },
   { name = "veo-3-1-lite-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-lite-generate-001" }, value = 0 },
+  # Image generation defaults to 2 requests/min per model (burst test 2026-12-07);
+  # ask for 60. Google may grant less or take time.
+  { name = "image-3-1-flash-lite-60", quota_id = "GenContentImageGenRequestsPerMinutePerProjectPerBaseModelGlobal", dimensions = { base_model = "gemini-3.1-flash-lite-image" }, value = 60, increase = true },
 ]
+quota_contact_email = "you@example.com" # needed for quota increases

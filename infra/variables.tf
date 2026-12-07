@@ -102,14 +102,21 @@ variable "budget_end" {
 }
 
 variable "vertex_quota_caps" {
-  description = "Lowered Vertex AI quotas (README step 6 shows how to find quota_id and dimensions)."
+  description = "Vertex AI quota overrides: lowered caps, or raises with increase = true (README step 6 shows how to find quota_id and dimensions)."
   type = list(object({
     name       = string # any unique id, lowercase letters/digits/dashes
     quota_id   = string
     dimensions = map(string)
     value      = number
+    increase   = optional(bool, false) # true = asking Google for more (needs quota_contact_email)
   }))
   default = []
+}
+
+variable "quota_contact_email" {
+  description = "Email Google contacts about quota increase requests. Set only in terraform.tfvars."
+  type        = string
+  default     = null
 }
 
 # --- App ---------------------------------------------------------------------

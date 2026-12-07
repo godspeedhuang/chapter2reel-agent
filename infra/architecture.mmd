@@ -23,7 +23,7 @@ flowchart LR
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
       MEDIA["Image + TTS<br/>global"]
-      QUOTA["Quota overrides<br/>Veo blocked at 0/min"]
+      QUOTA["Quota overrides<br/>Veo blocked at 0/min<br/>images raised to 60/min"]
     end
     subgraph GUARDS["Cost guards"]
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
