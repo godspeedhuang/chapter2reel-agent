@@ -26,6 +26,17 @@ const ReviewSchema = z.object({
   issues: z.array(z.string()),
 });
 
+// Vertex answers 400 INVALID_ARGUMENT when a large array of objects carries minItems/maxItems (the one-call
+// storyboard schema), so the bounds are dropped from the schema sent to the model. Zod still checks them on parse.
+function responseSchema(schema: z.ZodType) {
+  const strip = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(strip);
+    if (!node || typeof node !== "object") return node;
+    return Object.fromEntries(Object.entries(node).filter(([k]) => k !== "minItems" && k !== "maxItems").map(([k, v]) => [k, strip(v)]));
+  };
+  return strip(z.toJSONSchema(schema));
+}
+
 function vertex(location: string) {
   return new GoogleGenAI({ vertexai: true, project: process.env.GOOGLE_CLOUD_PROJECT, location });
 }
@@ -34,19 +45,19 @@ export function createGeminiProvider(): MediaProvider {
   const ai = vertex(process.env.MEDIA_LOCATION || "global");
   const textAi = vertex(process.env.GOOGLE_CLOUD_LOCATION || "global");
 
-  async function json<T>(prompt: string, schema: z.ZodType<T>, images: MediaFile[] = []): Promise<T> {
+  async function json<T>(prompt: string, schema: z.ZodType<T>, images: MediaFile[] = [], model = TEXT_MODEL()): Promise<T> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await textAi.models.generateContent({
-        model: TEXT_MODEL(),
+        model,
         contents: [{ role: "user", parts: [...images.map(inline), { text: prompt }] }],
         config: {
           responseMimeType: "application/json",
-          responseJsonSchema: z.toJSONSchema(schema),
+          responseJsonSchema: responseSchema(schema),
           temperature: 0.7,
         },
       });
-      await recordUsage(TEXT_MODEL(), genaiTokens(res.usageMetadata));
+      await recordUsage(model, genaiTokens(res.usageMetadata));
       try {
         return schema.parse(JSON.parse(stripFences(res.text ?? "")));
       } catch (e) {
@@ -58,7 +69,7 @@ export function createGeminiProvider(): MediaProvider {
 
   return {
     name: "vertex",
-    json: (req) => json(req.prompt, req.schema, req.images),
+    json: (req) => json(req.prompt, req.schema, req.images, req.model || undefined),
 
     async image({ prompt, refs, aspect }) {
       const res = await ai.models.generateContent({

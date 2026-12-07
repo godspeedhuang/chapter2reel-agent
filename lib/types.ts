@@ -33,9 +33,82 @@ export interface Character {
   states: CharacterState[];
 }
 
+/** Dramatic function of a beat in a ~60 s vertical episode. */
+export type BeatFn = "hook" | "setup" | "escalation" | "payoff" | "cliffhanger";
+/** Music role a beat asks for. The genre preset maps each role to tracks in bgm/library.json. */
+export type CueRole = "hook" | "build" | "tension" | "payoff" | "cliffhanger";
+/** Adaptation operators: how web-novel storytelling is turned into short-drama storytelling. */
+export type AdaptOp = "find-hook" | "front-load" | "externalize" | "compress" | "amplify" | "cut-at-peak";
+/** Controlled shot tags that genre checks look for. */
+export type ShotTag = "reaction" | "ui-overlay" | "before-after" | "reverse-shot" | "silence" | "flashback";
+
+export interface Beat {
+  id: string; // "B1"
+  fn: BeatFn;
+  /** What this beat must make the viewer feel or learn. */
+  purpose: string;
+  /** 0 to 10. The curve across beats is the episode's emotional arc. */
+  intensity: number;
+  /** Short verbatim quote from the chapter that this beat is based on. Empty only when invented. */
+  sourceQuote: string;
+  /** True when the beat is new material, not in the chapter. The author must see these. */
+  invented: boolean;
+  musicRole: CueRole;
+  targetSec: number;
+}
+
+/** One adaptation decision, written for the author and the editor to review. */
+export interface AdaptationNote {
+  op: AdaptOp;
+  what: string;
+  why: string;
+  /** Short quote of the affected source text, if any. */
+  source?: string;
+}
+
+export interface EpisodePlanItem {
+  n: number;
+  title: string;
+  hook: string;
+  cliffhanger: string;
+  /** Which part of the chapter this episode covers, in plain words. */
+  covers: string;
+}
+
+export interface CheckResult {
+  id: string;
+  passed: boolean;
+  /** Kept for compatibility; checks are hints for the editor agent and the human editor, never a forced rewrite. */
+  hard: boolean;
+  detail: string;
+}
+
+export type ShotSize = "extreme-wide" | "wide" | "medium" | "close-up" | "extreme-close-up";
+
+/**
+ * The editor agent's brief for the human reviewer: the storyboard translated into what a person needs
+ * to decide in under a minute, plus other directions to choose from. The agent does not rewrite.
+ */
+export interface DecisionCard {
+  /** One sentence: what this episode is. */
+  logline: string;
+  opening: string;
+  payoff: string;
+  ending: string;
+  /** Where a viewer might swipe away, and why. */
+  viewerRisks: string[];
+  /** What changed from the book (moved, cut, invented), for the author's check. */
+  canonChanges: string[];
+  /** Other cuts the reviewer can pick; each maps to direction dials. */
+  alternatives: { label: string; audience?: "thrill" | "emotion" | "fans"; pace?: "fast" | "medium"; latitude?: "faithful" | "balanced" | "bold"; whatChanges: string }[];
+  recommendation: string;
+}
+
 export interface DialogueLine {
   speaker: string; // character id
   line: string;
+  /** For a line written from narration or inner thoughts: the chapter passage it dramatizes (exact quote). */
+  source?: string;
 }
 
 export interface Shot {
@@ -52,6 +125,14 @@ export interface Shot {
   /** Do not use the previous shot as a reference (scene change). */
   sceneBreak: boolean;
   durationSec: number;
+  /** Why the writer gave this shot its length (pacing). */
+  durationReason?: string;
+  /** Beat this shot belongs to. */
+  beatId?: string;
+  shotSize?: ShotSize;
+  tags?: ShotTag[];
+  /** On-screen text drawn over the panel, e.g. a system window "[Skill acquired]" or a countdown. */
+  overlay?: string;
   image?: string;
   review?: ImageReview;
   attempts?: number;
@@ -93,9 +174,29 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   style: string;
+  /** Genre preset id (lib/presets): reference material for the writer. Guessed from the chapter, editable. */
+  presetId?: string;
+  /** The platform editor's direction for the adaptation (lib/adapt/brief.ts). */
+  direction?: { audience: "thrill" | "emotion" | "fans"; pace: "fast" | "medium"; latitude: "faithful" | "balanced" | "bold" };
   aspect: "9:16";
   chapter?: Chapter;
   characters: Character[];
+  /** Short-drama adaptation of the chapter: episode plan, beat sheet for episode 1, decisions, checks. */
+  adaptation?: {
+    episodes: EpisodePlanItem[];
+    beats: Beat[];
+    log: AdaptationNote[];
+    checks: CheckResult[];
+    /** The editor agent's brief for the human reviewer. */
+    card?: DecisionCard;
+    /** Moments the writer considered for the opening, and the one it chose. */
+    hookCandidates?: { moment: string; quote: string; why: string }[];
+    chosenHook?: string;
+    /** True when a draft outside 45 to 75 s was resized once (length only). */
+    resized?: boolean;
+    /** Estimated spoken runtime of episode 1 in seconds. */
+    estSec: number;
+  };
   shots: Shot[];
   gates: Record<GateId, { approved: boolean; at?: string; note?: string }>;
   cost?: CostEstimate;

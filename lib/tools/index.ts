@@ -7,9 +7,12 @@ import { pcmToWav } from "../media/encode";
 import { getProvider } from "../providers";
 import { PRICE, type MediaFile } from "../providers/types";
 import { loadProject, log, readProjectFile, resetProject, updateProject, writeProjectFile } from "../store";
-import type { Chapter, Character, GateId, ImageReview, Project, Shot } from "../types";
+import type { Beat, Chapter, Character, GateId, ImageReview, Project, Shot, ShotTag } from "../types";
 import { computePlan } from "../workflow/plan";
-import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, sheetPrompt, shotPrompt, storyboardPrompt } from "./prompts";
+import { DEFAULT_DIRECTION, DIRECTION_LABELS, type Direction, narrationTarget } from "../adapt/brief";
+import { EPISODE_MAX, EPISODE_MIN, inSource, measuredFacts, norm, runChecks, speechSeconds } from "../adapt/checks";
+import { type GenrePreset, PRESETS, getPreset, guessPreset } from "../presets";
+import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, decisionCardPrompt, sheetPrompt, shotPrompt, storyboardDigest, storyboardPrompt } from "./prompts";
 
 // Plain async functions. lib/agent/tools.ts wraps them as CopilotKit tools,
 // and scripts/smoke.ts calls them directly to test the pipeline without an LLM agent.
@@ -205,76 +208,272 @@ export async function generateCharacterSheets(input: { ids?: string[]; note?: st
   return { results, next: computePlan(await loadProject()).next_action };
 }
 
-const ShotsOut = z.object({
+const SHOT_SIZES = ["extreme-wide", "wide", "medium", "close-up", "extreme-close-up"] as const;
+
+// One writing call returns the episode plan, the beats, the adaptation log and the shots together.
+const StoryboardOut = z.object({
+  hookCandidates: z.array(z.object({ moment: z.string(), quote: z.string(), why: z.string() })).min(1).max(6),
+  chosenHook: z.string(),
+  beats: z
+    .array(
+      z.object({
+        fn: z.enum(["hook", "setup", "escalation", "payoff", "cliffhanger"]),
+        purpose: z.string(),
+        intensity: z.number(),
+        sourceQuote: z.string(),
+        invented: z.boolean(),
+        musicRole: z.enum(["hook", "build", "tension", "payoff", "cliffhanger"]),
+        targetSec: z.number(),
+      }),
+    )
+    .min(2)
+    .max(8),
   shots: z
     .array(
       z.object({
         id: z.string(),
+        beatId: z.string(),
         scene: z.string(),
         visual: z.string(),
+        shotSize: z.enum(SHOT_SIZES),
         camera: z.string(),
         narration: z.string(),
-        dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })),
+        dialogue: z.array(z.object({ speaker: z.string(), line: z.string(), source: z.string() })),
         characters: z.array(z.string()),
+        tags: z.array(z.enum(["reaction", "ui-overlay", "before-after", "reverse-shot", "silence", "flashback"])),
+        overlay: z.string(),
         sceneBreak: z.boolean(),
         durationSec: z.number(),
+        durationReason: z.string(),
       }),
     )
     .min(3)
     .max(14),
 });
 
-function mockShots(p: Project, n: number) {
-  const sentences = p.chapter!.text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 40);
-  const step = Math.max(1, Math.floor(sentences.length / n));
+const CardOut = z.object({
+  episodes: z
+    .array(z.object({ n: z.number(), title: z.string(), hook: z.string(), cliffhanger: z.string(), covers: z.string() }))
+    .min(1)
+    .max(4),
+  adaptationLog: z
+    .array(z.object({ op: z.enum(["find-hook", "front-load", "externalize", "compress", "amplify", "cut-at-peak"]), what: z.string(), why: z.string(), source: z.string() }))
+    .max(10),
+  logline: z.string(),
+  opening: z.string(),
+  payoff: z.string(),
+  ending: z.string(),
+  viewerRisks: z.array(z.string()).max(3),
+  canonChanges: z.array(z.string()).max(4),
+  alternatives: z
+    .array(
+      z.object({
+        label: z.string(),
+        audience: z.enum(["thrill", "emotion", "fans"]).optional(),
+        pace: z.enum(["fast", "medium"]).optional(),
+        latitude: z.enum(["faithful", "balanced", "bold"]).optional(),
+        whatChanges: z.string(),
+      }),
+    )
+    .min(1)
+    .max(3),
+  recommendation: z.string(),
+});
+
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 40);
+
+function mockStoryboard(p: Project, preset: GenrePreset, n: number) {
+  const sentences = sentencesOf(p.chapter!.text);
+  const quote = (i: number) => (sentences[Math.min(sentences.length - 1, i)] ?? "").split(/\s+/).slice(0, 12).join(" ");
+  const curve = [8, 4, 6, 9, 9, 7, 8];
+  const beats = preset.beatTemplate.map((b, i) => ({ fn: b.fn, purpose: `(mock) ${b.purpose}`, intensity: curve[i] ?? 6, sourceQuote: quote(i * 3), invented: false, musicRole: b.music, targetSec: 12 }));
   const lead = p.characters[0]?.id;
+  const step = Math.max(1, Math.floor(sentences.length / n));
   return {
-    shots: Array.from({ length: n }, (_, i) => ({
-      id: `S${String(i + 1).padStart(2, "0")}`,
-      scene: i < n / 2 ? "Carriage interior" : "Mountain sect gate",
-      visual: `(mock) ${sentences[i * step]?.slice(0, 140) ?? "A quiet moment."}`,
-      camera: i % 2 ? "medium shot, slow push in" : "wide shot, slow pan right",
-      narration: sentences[i * step]?.slice(0, 160) ?? "",
-      dialogue: [],
-      characters: lead ? [lead] : [],
-      sceneBreak: i === Math.ceil(n / 2),
-      durationSec: 6,
-    })),
+    hookCandidates: [{ moment: "(mock) strongest moment", quote: quote(9), why: "(mock) a threat in the first second" }],
+    chosenHook: "(mock) front-load the strongest moment",
+    beats,
+    shots: Array.from({ length: n }, (_, i) => {
+      const bi = Math.min(beats.length - 1, Math.floor((i * beats.length) / n));
+      const line = sentences[i * step] ?? "";
+      const payoff = beats[bi].fn === "payoff";
+      return {
+        id: `S${String(i + 1).padStart(2, "0")}`,
+        beatId: `B${bi + 1}`,
+        scene: i < n / 2 ? "Carriage interior" : "Mountain sect gate",
+        visual: `(mock) ${line.slice(0, 140) || "A quiet moment."}`,
+        shotSize: SHOT_SIZES[(i * 2 + 1) % SHOT_SIZES.length],
+        camera: i % 2 ? "slow push in" : "slow pan right",
+        narration: i % 3 === 0 ? line.split(/\s+/).slice(0, 8).join(" ") : "",
+        dialogue: lead ? [{ speaker: lead, line: line.split(/\s+/).slice(0, 18).join(" "), source: "" }] : [],
+        characters: lead ? [lead] : [],
+        tags: (payoff ? ["reaction", "ui-overlay", "before-after", "silence", "reverse-shot"] : []) as ShotTag[],
+        overlay: payoff ? "[Breakthrough: 1 / 9]" : "",
+        sceneBreak: i === Math.ceil(n / 2),
+        durationSec: 6,
+        durationReason: "(mock) two-line exchange",
+      };
+    }),
   };
 }
 
-export async function writeStoryboard(input: { targetShots?: number }) {
+export async function setPreset(input: { id: string }) {
+  const preset = getPreset(input.id);
+  if (!preset) throw new Error(`Unknown preset "${input.id}". Known: ${PRESETS.map((x) => x.id).join(", ")}`);
+  const p = await updateProject((p) => {
+    p.presetId = preset.id;
+    // A different genre template means a different adaptation.
+    p.adaptation = undefined;
+    p.shots = [];
+    p.gates.storyboard = { approved: false };
+    p.gates.cost = { approved: false };
+    p.cost = undefined;
+    p.video = undefined;
+    log(p, `Genre preset set to ${preset.name}.`);
+  });
+  return { preset: preset.id, name: preset.name, next: computePlan(p).next_action };
+}
+
+export function listPresets() {
+  return PRESETS.map((x) => ({ id: x.id, name: x.name, payoff: x.payoff, tags: x.matchTags }));
+}
+
+export async function setDirection(input: Partial<Direction>) {
+  const p = await updateProject((p) => {
+    const d = { ...DEFAULT_DIRECTION, ...p.direction, ...input };
+    p.direction = d;
+    log(p, `Direction: ${DIRECTION_LABELS.audience[d.audience]}, ${DIRECTION_LABELS.pace[d.pace].toLowerCase()} pace, ${DIRECTION_LABELS.latitude[d.latitude].toLowerCase()} adaptation.`);
+  });
+  return { direction: p.direction, note: "Applies to the next write_storyboard.", next: computePlan(p).next_action };
+}
+
+/** The reviewer picked one of the decision card's other cuts: apply its dials and rewrite. */
+export async function chooseAlternative(input: { n: number; note?: string }) {
   const p0 = await loadProject();
-  if (!p0.chapter || p0.characters.length === 0) throw new Error("Need a chapter and characters first.");
-  const n = Math.min(12, Math.max(4, input.targetShots ?? 8));
-  const out = await getProvider().json({ task: "write_storyboard", prompt: storyboardPrompt(p0, n), schema: ShotsOut, mock: () => mockShots(p0, n) });
+  const alt = p0.adaptation?.card?.alternatives[input.n - 1];
+  if (!alt) throw new Error(`No alternative ${input.n} on the current decision card.`);
+  await setDirection({ ...(alt.audience && { audience: alt.audience }), ...(alt.pace && { pace: alt.pace }), ...(alt.latitude && { latitude: alt.latitude }) });
+  const note = [`Write the "${alt.label}" cut: ${alt.whatChanges}`, input.note].filter(Boolean).join(" ");
+  return writeStoryboard({ note });
+}
+
+/** One writing call: guidance + direction in, episode plan + beats + log + shots out, then measurements. */
+async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Direction, n: number | undefined, notes: string[], previous?: string) {
+  const out = await getProvider().json({
+    task: previous ? "resize_storyboard" : "write_storyboard",
+    prompt: storyboardPrompt(p0, preset, direction, n, notes, previous),
+    schema: StoryboardOut,
+    mock: () => mockStoryboard(p0, preset, n ?? 9),
+    // A stronger model can write the storyboard while the rest of the app stays on TEXT_MODEL.
+    model: process.env.STORYBOARD_MODEL || undefined,
+  });
+  const beats: Beat[] = out.beats.map((b, i) => ({ ...b, id: `B${i + 1}`, intensity: Math.min(10, Math.max(0, Math.round(b.intensity))) }));
+  const beatIds = new Set(beats.map((b) => b.id));
+  const chapterNorm = norm(p0.chapter!.text);
   const known = new Map(p0.characters.map((c) => [c.id, new Set(c.states.map((s) => s.id))]));
   const valid = (ref: string) => {
     const [id, st] = ref.split(":");
     return known.has(id) && (!st || known.get(id)!.has(st));
   };
-  const p = await updateProject((p) => {
-    p.shots = out.shots.map((s, i): Shot => ({
+  const shots = out.shots.map((s, i): Shot => {
+    const shot: Shot = {
       ...s,
       id: `S${String(i + 1).padStart(2, "0")}`,
+      beatId: beatIds.has(s.beatId) ? s.beatId : undefined,
       characters: s.characters.filter(valid),
-      dialogue: s.dialogue.filter((d) => known.has(d.speaker)),
+      // A line the chapter already has is verbatim, not dramatized, whatever the model put in source.
+      dialogue: s.dialogue
+        .filter((d) => known.has(d.speaker))
+        .map((d) => ({ speaker: d.speaker, line: d.line, ...(d.source.trim() && !inSource(d.line, chapterNorm) && { source: d.source.trim() }) })),
+      overlay: s.overlay.trim() || undefined,
       sceneBreak: i === 0 ? true : s.sceneBreak,
-      durationSec: Math.min(10, Math.max(3, s.durationSec)),
-    }));
+      durationSec: 0,
+      durationReason: s.durationReason || undefined,
+    };
+    // The writer decides each shot's length; the only automatic change is making room for its lines,
+    // because a line cannot be cut off.
+    shot.durationSec = Math.round(Math.max(Math.min(10, Math.max(2, s.durationSec)), speechSeconds(shot)) * 10) / 10;
+    return shot;
+  });
+  const { checks, estSec } = runChecks(beats, shots, preset, p0.chapter!.text, narrationTarget(direction));
+  return { out, beats, shots, checks, estSec };
+}
+
+export async function writeStoryboard(input: { targetShots?: number; note?: string }) {
+  const p0 = await loadProject();
+  if (!p0.chapter || p0.characters.length === 0) throw new Error("Need a chapter and characters first.");
+  const preset = getPreset(p0.presetId) ?? guessPreset(p0.chapter.text);
+  const direction: Direction = { ...DEFAULT_DIRECTION, ...p0.direction };
+  // No fixed shot count: the writer uses 6 to 10 as the content needs, unless the editor asks for a number.
+  const n = input.targetShots ? Math.min(12, Math.max(4, input.targetShots)) : undefined;
+  const base = input.note ? [`From the human editor: ${input.note}`] : [];
+
+  // 1. The writer drafts with the short-drama guidance and the editor's direction.
+  let draft = await draftStoryboard(p0, preset, direction, n, base);
+  // The episode should land in 50 to 70 s. If it does not, the writer re-times it once (code never pads or cuts).
+  let resized = false;
+  if (draft.estSec < EPISODE_MIN || draft.estSec > EPISODE_MAX) {
+    const longest = [...draft.shots].sort((a, b) => b.durationSec - a.durationSec).slice(0, 2).map((x) => `${x.id} ${x.durationSec}s`).join(", ");
+    const fix = `Your cut runs ${Math.round(draft.estSec)} s; the range is ${EPISODE_MIN} to ${EPISODE_MAX} s. ${draft.estSec < EPISODE_MIN ? "Give the story more room: dramatize more of the chapter into exchanges, add a reaction or a beat the story needs, or let the payoff breathe." : `Tighten: trim lines, merge or drop shots that repeat (longest now: ${longest}).`} Keep the same hook, direction and ending.`;
+    const second = await draftStoryboard(p0, preset, direction, n, [...base, fix], storyboardDigest(draft.beats, draft.shots));
+    const miss = (x: number) => (x < EPISODE_MIN ? EPISODE_MIN - x : x > EPISODE_MAX ? x - EPISODE_MAX : 0);
+    if (miss(second.estSec) < miss(draft.estSec)) draft = second;
+    resized = true;
+  }
+  // 2. The editor agent briefs the human: a decision card with risks, changes to the book and other cuts.
+  const card = await getProvider().json({
+    task: "decision_card",
+    prompt: decisionCardPrompt(p0, direction, storyboardDigest(draft.beats, draft.shots), measuredFacts(draft.checks)),
+    schema: CardOut,
+    mock: () => ({
+      episodes: [{ n: 1, title: "(mock) Episode 1", hook: "(mock) hook", cliffhanger: "(mock) cliffhanger", covers: "first half" }],
+      adaptationLog: [{ op: "front-load" as const, what: "(mock) moved the strongest moment to the start", why: "hook in 3 seconds", source: "" }],
+      logline: "(mock) A girl nobody believes in walks into the sect.",
+      opening: "(mock) the humiliation line",
+      payoff: "(mock) the stone blazes",
+      ending: "(mock) someone powerful notices",
+      viewerRisks: ["(mock) S03 explains the world"],
+      canonChanges: ["(mock) the omen moved to the start"],
+      alternatives: [{ label: "(mock) Warmer cut", audience: "emotion" as const, whatChanges: "(mock) opens on her mother" }],
+      recommendation: "(mock) approve",
+    }),
+  });
+
+  const p = await updateProject((p) => {
+    p.presetId = preset.id;
+    p.direction = direction;
+    p.adaptation = {
+      episodes: card.episodes,
+      beats: draft.beats,
+      log: card.adaptationLog.map((l) => ({ ...l, source: l.source || undefined })),
+      checks: draft.checks,
+      card,
+      hookCandidates: draft.out.hookCandidates,
+      chosenHook: draft.out.chosenHook,
+      resized,
+      estSec: draft.estSec,
+    };
+    p.shots = draft.shots;
     p.gates.storyboard = { approved: false };
     p.gates.cost = { approved: false };
     p.cost = undefined;
     p.video = undefined;
-    log(p, `Wrote a ${p.shots.length}-shot storyboard.`);
+    log(p, `Storyboard written (${DIRECTION_LABELS.audience[direction.audience]}, reference: ${preset.name}): ${card.episodes.length} episode(s) planned, ${p.shots.length} shots for episode 1, about ${Math.round(draft.estSec)} s; ${resized ? "re-timed once to land in range; " : ""}decision card ready (${card.alternatives.length} other cut(s) offered).`);
   });
   return {
-    shots: p.shots.map((s) => ({ id: s.id, scene: s.scene, characters: s.characters, narration: s.narration, dialogue: s.dialogue.length })),
+    direction,
+    reference: preset.id,
+    episodes: p.adaptation!.episodes.map((e) => ({ n: e.n, title: e.title, hook: e.hook, cliffhanger: e.cliffhanger })),
+    chosenHook: draft.out.chosenHook,
+    card,
+    hints: p.adaptation!.checks.filter((c) => !c.passed).map((c) => `${c.id}: ${c.detail}`),
+    estSec: Math.round(p.adaptation!.estSec),
+    shots: p.shots.map((s) => ({ id: s.id, beat: s.beatId, size: s.shotSize, scene: s.scene, dialogue: s.dialogue.length, overlay: s.overlay })),
     next: computePlan(p).next_action,
   };
 }
 
-export async function updateShot(input: { id: string; visual?: string; camera?: string; narration?: string; dialogue?: { speaker: string; line: string }[] }) {
+export async function updateShot(input: { id: string; visual?: string; camera?: string; narration?: string; dialogue?: { speaker: string; line: string }[]; overlay?: string }) {
   const p = await updateProject((p) => {
     const s = p.shots.find((s) => s.id === input.id);
     if (!s) throw new Error(`Unknown shot ${input.id}`);
@@ -418,7 +617,9 @@ export async function composeFinalVideo() {
   const result = await composeVideo(p0);
   const p = await updateProject((p) => {
     p.video = result.video;
-    log(p, `Composed the video (${result.durationSec.toFixed(1)} s${result.subtitles ? ", subtitles burned in" : ", subtitles as .srt"}).`);
+    const credits = [...new Set(result.music.map((m) => m.credit))];
+    const music = result.music.length ? `, music: ${result.music.map((m) => m.role).join(" > ")}. Music credits: ${credits.join("; ")}` : ", no music (no track found)";
+    log(p, `Composed the video (${result.durationSec.toFixed(1)} s${result.subtitles ? ", subtitles burned in" : ", subtitles as .srt"}${music}).`);
   });
-  return { video: p.video, durationSec: result.durationSec, subtitles: result.subtitles, next: computePlan(p).next_action };
+  return { video: p.video, durationSec: result.durationSec, subtitles: result.subtitles, music: result.music, next: computePlan(p).next_action };
 }

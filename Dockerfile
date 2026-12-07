@@ -29,6 +29,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/next.config.ts ./next.config.ts
 COPY --from=build /app/samples ./samples
+# Background music library (lib/media/music-sources.ts reads bgm/library.json at run time).
+COPY --from=build /app/bgm ./bgm
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

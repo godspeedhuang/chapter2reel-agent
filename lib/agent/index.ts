@@ -58,9 +58,35 @@ const tools = [
     execute: safe((a) => t.generateCharacterSheets(a)),
   }),
   defineTool({
+    name: "list_presets",
+    description: "List the genre presets (house styles for the short-drama adaptation: beat template, hook types, shot grammar, music pack).",
+    parameters: z.object({}),
+    execute: safe(async () => t.listPresets()),
+  }),
+  defineTool({
+    name: "set_preset",
+    description: "Set the genre reference the editor chose (system, cultivation, apocalypse, mystery, romance): tone, shot and music references for the writer, not rules. Clears the current storyboard.",
+    parameters: z.object({ id: z.string() }),
+    execute: safe((a) => t.setPreset(a)),
+  }),
+  defineTool({
+    name: "set_direction",
+    description:
+      "Set the platform editor's direction for the adaptation: audience (thrill = short-drama viewers who come for payoff, emotion = relationships and feelings, fans = readers of the novel), pace (fast, medium), latitude (faithful, balanced, bold). Applies to the next write_storyboard. Defaults: thrill, fast, balanced.",
+    parameters: z.object({ audience: z.enum(["thrill", "emotion", "fans"]).optional(), pace: z.enum(["fast", "medium"]).optional(), latitude: z.enum(["faithful", "balanced", "bold"]).optional() }),
+    execute: safe((a) => t.setDirection(a)),
+  }),
+  defineTool({
+    name: "choose_alternative",
+    description: "The editor picked one of the other cuts on the decision card (1-based n). Applies its direction and rewrites the storyboard. Optional note adds the editor's own words.",
+    parameters: z.object({ n: z.number().int().min(1).max(3), note: z.string().optional() }),
+    execute: safe((a) => t.chooseAlternative(a)),
+  }),
+  defineTool({
     name: "write_storyboard",
-    description: "Write the shot list (default 8 shots) from the chapter and the approved character cards.",
-    parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional() }),
+    description:
+      "Write episode 1 as a storyboard for a vertical short-drama platform (6 to 10 shots and 50 to 70 seconds, as the content needs; targetShots only if the editor asks for a number): a writer drafts with short-drama guidance and the current direction, then a story editor turns the draft into a decision card for the human (logline, opening, payoff, ending, viewer risks, changes to the book, 2 or 3 other cuts). Also returns the episode plan for the chapter. Pass note to steer it, e.g. 'open on the duel'.",
+    parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional(), note: z.string().optional() }),
     execute: safe((a) => t.writeStoryboard(a)),
   }),
   defineTool({
@@ -72,6 +98,7 @@ const tools = [
       camera: z.string().optional(),
       narration: z.string().optional(),
       dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })).optional(),
+      overlay: z.string().optional(),
     }),
     execute: safe((a) => t.updateShot(a)),
   }),
@@ -118,7 +145,8 @@ How you work:
 4. If a tool returns "error", read it, fix the cause if you can, otherwise explain it plainly.
 5. If the user asks for a change (edit a character, rewrite a shot, redraw a panel), use the edit tools, then continue from the plan.
 6. A user message may end with <selected kind="shot|sheet" id="..."> tags: workspace items the user attached (a shot, or a character sheet "id:state"), with their current details. Edit requests in that message, like "make her expression colder", refer to them. Do not repeat the tags back. For each attached item: redraw only that item with regenerate_shot or generate_character_sheets (ids: [that id], note: the request). If an item has no image yet, edit its text with update_shot or update_character instead. Redraws need the approved cost; before one, say it costs about $0.04, at most $0.12 with critic retries.
-7. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
+7. Roles: the platform's editor is your user. The novel's author has licensed the work and owns its canon: when asking for the characters approval, say it is the author's check (faithful looks and personality). When asking for the storyboard approval, present the decision card, not the shot list: the logline, opening, payoff and ending, the viewer risks, the changes to the book (the author's check), then the other cuts as numbered choices. The editor answers with one of three things: approve (record_gate), a number (choose_alternative), or a note (write_storyboard with that note).
+8. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;
 
