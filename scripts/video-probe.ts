@@ -17,6 +17,7 @@ const MAX_USD = Number(process.env.MAX_USD || 8);
 const SECONDS = 8;
 const OUT = path.resolve("data/video-probe", new Date().toISOString().replace(/[:.]/g, "-"));
 const JUDGE = process.env.JUDGE_MODEL || "gemini-3.5-flash-lite";
+const OMNI_IMAGE_URI = process.env.OMNI_IMAGE_URI;
 
 // $/second at 720p with audio. Lite/Fast/Omni Flash from public reports (2026); Veo 3.1 and Omni 1.2 unconfirmed,
 // priced high on purpose so the guard errs safe. Check the real bill afterwards.
@@ -92,30 +93,45 @@ async function runVeo(m: M, prompt: string, first: { data: string; mime: string 
 }
 
 async function runOmni(m: M, prompt: string, first: { data: string; mime: string }): Promise<Row> {
-  const params = { api: "interactions", task: "image_to_video", duration: `${SECONDS}s`, aspect_ratio: "9:16", resolution: "720p", delivery: "inline" };
+  // Vertex Omni: v1beta1 interactions on global, async (background) then poll. The docs only show gs:// image
+  // input, so OMNI_IMAGE_URI points at a copy of the storyboard frame in GCS.
+  const params = { api: "v1beta1 interactions", task: "image_to_video", duration: `${SECONDS}s`, aspect_ratio: "9:16", resolution: "720p", delivery: "inline", image: OMNI_IMAGE_URI };
+  const base = `https://aiplatform.googleapis.com/v1beta1/projects/${PROJECT}/locations/global/interactions`;
   const t0 = Date.now();
   try {
-    // Omni is served through the interactions API; shapes follow @google/genai 3.6 types.
-    const interaction = await (globalAi as unknown as { interactions: { create: (b: unknown) => Promise<{ outputs?: { type: string; data?: string; mime_type?: string }[] }> } }).interactions.create({
+    if (!OMNI_IMAGE_URI) throw new Error("set OMNI_IMAGE_URI=gs://... for the storyboard frame");
+    const token = (await run("gcloud", ["auth", "application-default", "print-access-token"])).stdout.trim();
+    const headers = { Authorization: `Bearer ${token}`, "x-goog-user-project": PROJECT, "Content-Type": "application/json" };
+    const r = await fetch(base, { method: "POST", headers, body: JSON.stringify({
       model: m.id,
+      background: true,
       input: [
-        { type: "image", data: first.data, mime_type: first.mime },
         { type: "text", text: prompt },
+        { type: "image", uri: OMNI_IMAGE_URI, mime_type: first.mime },
       ],
-      response_modalities: ["video"],
-      response_format: { type: "video", aspect_ratio: "9:16", duration: `${SECONDS}s`, resolution: "720p", delivery: "inline" },
+      response_format: [{ type: "video", aspect_ratio: "9:16", duration: `${SECONDS}s`, resolution: "720p", delivery: "inline" }],
       generation_config: { video_config: { task: "image_to_video" } },
-    });
-    const out = interaction.outputs?.find((o) => o.type === "video" && o.data);
-    if (!out?.data) return { model: m.id, ok: false, ms: Date.now() - t0, msg: `no inline video in outputs: ${JSON.stringify(interaction).slice(0, 400)}`, params };
+    }) });
+    let j = (await r.json()) as Interaction;
+    if (!r.ok) return { model: m.id, ok: false, ms: Date.now() - t0, status: r.status, msg: JSON.stringify(j).slice(0, 800), params };
+    // Poll the same interaction; never resubmit.
+    while (j.status !== "completed") {
+      if (j.status === "failed" || j.status === "cancelled") return { model: m.id, ok: false, ms: Date.now() - t0, status: j.status, msg: JSON.stringify(j).slice(0, 800), params };
+      if (Date.now() - t0 > 15 * 60_000) throw new Error(`timed out after 15 min (interaction ${j.id} left running)`);
+      await new Promise((res) => setTimeout(res, 10_000));
+      j = (await (await fetch(`${base}/${j.id}`, { headers })).json()) as Interaction;
+    }
+    const v = j.steps?.flatMap((s) => s.content ?? []).find((c) => c.type === "video" && c.data);
+    if (!v?.data) return { model: m.id, ok: false, ms: Date.now() - t0, msg: `no inline video: ${JSON.stringify(j).slice(0, 600)}`, params };
     const file = path.join(OUT, `${m.id}.mp4`);
-    writeFileSync(file, Buffer.from(out.data, "base64"));
-    return { model: m.id, ok: true, ms: Date.now() - t0, usdEst: SECONDS * m.usdPerSec, file, params };
+    writeFileSync(file, Buffer.from(v.data, "base64"));
+    return { model: m.id, ok: true, ms: Date.now() - t0, usdEst: SECONDS * m.usdPerSec, file, params, usage: j.usage } as Row;
   } catch (e) {
     const err = e as { status?: number; message?: string };
     return { model: m.id, ok: false, ms: Date.now() - t0, status: err.status, msg: String(err.message ?? e).slice(0, 600), params };
   }
 }
+type Interaction = { id?: string; status?: string; usage?: unknown; steps?: { type: string; content?: { type: string; data?: string; uri?: string }[] }[] };
 
 const RUBRIC = `You are reviewing an 8-second anime shot generated from a storyboard frame. The first image is the storyboard frame, later images are character reference sheets, the video is the generated shot.
 Score 1-10 each: character (faces/outfits match the references and stay stable), motion (natural, no warping or melting), lipsync (the right character speaks, mouth matches the lines), dialogue (lines spoken correctly and in order), audio (clear voices, fitting ambience, no garbage), camera (follows the requested camera move).
