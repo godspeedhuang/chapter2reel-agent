@@ -642,7 +642,7 @@ export async function setRenderMode(input: { mode: RenderMode }) {
     if (renderMode(p) === input.mode) return;
     p.renderMode = input.mode;
     // Voices differ by mode (video clips speak their own dialogue), so voices, clips and the estimate start over.
-    for (const s of p.shots) Object.assign(s, { audio: undefined, audioDurationSec: undefined, cues: undefined, clip: undefined, clipSec: undefined, clipError: undefined, voiceKind: undefined });
+    for (const s of p.shots) Object.assign(s, { audio: undefined, audioDurationSec: undefined, cues: undefined, clip: undefined, clipSec: undefined, clipInteraction: undefined, clipError: undefined, voiceKind: undefined });
     p.cost = undefined;
     p.gates.cost = { approved: false };
     p.video = undefined;
@@ -699,7 +699,7 @@ export async function generateShotVideos(input: { ids?: string[] }) {
           const clip = await provider.video({ prompt, images, seconds });
           const rel = await writeProjectFile(`clips/${id}-${Date.now()}.mp4`, clip.data);
           await updateProject((p) => {
-            Object.assign(p.shots.find((s) => s.id === id)!, { clip: rel, clipSec: seconds, clipError: undefined });
+            Object.assign(p.shots.find((s) => s.id === id)!, { clip: rel, clipSec: seconds, clipInteraction: clip.interactionId, clipError: undefined });
             p.video = undefined;
           });
           return;
@@ -733,7 +733,7 @@ export async function generateShotVideos(input: { ids?: string[] }) {
   }
   for (const [id, why] of Object.entries(fallback)) {
     await updateProject((p) => {
-      Object.assign(p.shots.find((s) => s.id === id)!, { clip: undefined, clipSec: undefined, clipError: why });
+      Object.assign(p.shots.find((s) => s.id === id)!, { clip: undefined, clipSec: undefined, clipInteraction: undefined, clipError: why });
       p.video = undefined;
     });
     // Ken Burns needs the dialogue in TTS too. If TTS is also out of quota, the shot keeps its narration track.
@@ -741,6 +741,41 @@ export async function generateShotVideos(input: { ids?: string[] }) {
   }
   const p = await updateProject((p) => log(p, `Generated ${done.length} video clip(s)${Object.keys(fallback).length ? `; Ken Burns for ${Object.keys(fallback).join(", ")}` : ""}. Video spend this episode: $${videoSpent(p).toFixed(2)} of $${EPISODE_VIDEO_CAP_USD}.`));
   return { generated: done, kenBurns: fallback, videoUsd: videoSpent(p), capUsd: EPISODE_VIDEO_CAP_USD, stopped, next: computePlan(p).next_action };
+}
+
+/**
+ * Video mode: fix one existing clip with a follow-up turn on the same Omni interaction ("her mouth stays closed",
+ * "no people in the background", "darker light"). Omni keeps what the note does not mention, so the shot keeps its
+ * framing and timing. Costs about the same as a new clip; counts toward the episode cap. The old clip stays if it fails.
+ */
+export async function reviseShotVideo(input: { id: string; note: string }) {
+  const p0 = await loadProject();
+  if (renderMode(p0) !== "video") throw new Error("Render mode is Ken Burns; there are no clips to revise.");
+  if (!p0.gates.cost.approved) throw new Error("The cost is not approved yet.");
+  const shot = p0.shots.find((s) => s.id === input.id);
+  if (!shot) throw new Error(`Unknown shot ${input.id}`);
+  if (!shot.clip || !shot.clipInteraction || !shot.clipSec)
+    throw new Error(`${input.id} has no editable clip (none yet, Ken Burns fallback, or made before edits were tracked). Use generate_shot_videos with ids: ["${input.id}"].`);
+  const provider = getProvider();
+  const seconds = shot.clipSec;
+  const est = provider.name === "mock" ? 0 : seconds * PRICE.videoUsdPerSec;
+  if (videoSpent(p0) + est > EPISODE_VIDEO_CAP_USD)
+    throw new Error(`This edit (~$${est.toFixed(2)}) would pass the $${EPISODE_VIDEO_CAP_USD} episode video cap ($${videoSpent(p0).toFixed(2)} spent).`);
+  const prompt = [
+    input.note.trim(),
+    "Keep everything else the same: the same characters, framing, camera move, background, timing, dialogue and sound.",
+    "One continuous shot, no cuts.",
+  ].join("\n");
+  const clip = await provider.editVideo({ interactionId: shot.clipInteraction, prompt, seconds });
+  const rel = await writeProjectFile(`clips/${shot.id}-${Date.now()}.mp4`, clip.data);
+  const p = await updateProject((p) => {
+    const s = p.shots.find((s) => s.id === input.id)!;
+    // The edit becomes the current clip; the next edit continues from it.
+    Object.assign(s, { clip: rel, clipInteraction: clip.interactionId ?? s.clipInteraction, clipError: undefined });
+    p.video = undefined;
+    log(p, `Revised the ${shot.id} clip: ${input.note}. Video spend this episode: $${videoSpent(p).toFixed(2)} of $${EPISODE_VIDEO_CAP_USD}.`);
+  });
+  return { id: shot.id, clip: rel, previousClip: shot.clip, videoUsd: videoSpent(p), capUsd: EPISODE_VIDEO_CAP_USD, next: computePlan(p).next_action };
 }
 
 export async function composeFinalVideo() {

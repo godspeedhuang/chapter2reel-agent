@@ -6,6 +6,11 @@ export interface MediaFile {
   data: Buffer;
 }
 
+/** A generated clip. interactionId names the Omni turn, so a later edit can continue from it. */
+export interface VideoClip extends MediaFile {
+  interactionId?: string;
+}
+
 export interface JsonRequest<T> {
   /** Short label for logs and the mock provider, e.g. "extract_characters". */
   task: string;
@@ -25,7 +30,9 @@ export interface MediaProvider {
   review(req: { image: MediaFile; refs: MediaFile[]; rubric: string }): Promise<ImageReview>;
   speech(req: { text: string; voice: string }): Promise<{ wav: Buffer; durationSec: number }>;
   /** A 9:16 video clip with its own dialogue and ambience; images are the panel, then character sheets. */
-  video(req: { prompt: string; images: MediaFile[]; seconds: number }): Promise<MediaFile>;
+  video(req: { prompt: string; images: MediaFile[]; seconds: number }): Promise<VideoClip>;
+  /** Follow-up edit of an earlier clip (Omni multi-turn): the model keeps what the prompt does not mention. */
+  editVideo(req: { interactionId: string; prompt: string; seconds: number }): Promise<VideoClip>;
   /** Voice names the speech() call accepts. */
   voices: { narrator: string; pool: string[] };
 }
