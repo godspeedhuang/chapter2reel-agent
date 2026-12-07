@@ -1,4 +1,5 @@
 import { updateProject } from "./store";
+import { PRICE } from "./providers/types";
 import type { Usage } from "./types";
 
 // Metered spend: real token counts from Vertex usageMetadata times list prices.
@@ -28,7 +29,7 @@ export function addUsage(
   u: Usage,
   model: string,
   tokens: { input?: number; output?: number },
-  extra: { images?: number; ttsChars?: number } = {},
+  extra: { images?: number; ttsChars?: number; videoSec?: number } = {},
 ): Usage {
   const input = tokens.input ?? 0;
   const output = tokens.output ?? 0;
@@ -36,7 +37,8 @@ export function addUsage(
   m.calls++;
   m.inputTokens += input;
   m.outputTokens += output;
-  const usd = tokenUsd(model, input, output);
+  // Video bills per second, not per token.
+  const usd = extra.videoSec ? (model === "mock" ? 0 : extra.videoSec * PRICE.videoUsdPerSec) : tokenUsd(model, input, output);
   if (usd === undefined) {
     // Unknown model: keep the tokens, flag it instead of guessing a price. Mock media costs nothing.
     if (model !== "mock" && !(u.unpriced ??= []).includes(model)) u.unpriced.push(model);
@@ -46,6 +48,7 @@ export function addUsage(
   }
   u.images += extra.images ?? 0;
   u.ttsChars += extra.ttsChars ?? 0;
+  if (extra.videoSec) u.videoSec = (u.videoSec ?? 0) + extra.videoSec;
   return u;
 }
 
@@ -53,7 +56,7 @@ export function addUsage(
 export async function recordUsage(
   model: string,
   tokens: { input?: number; output?: number },
-  extra?: { images?: number; ttsChars?: number },
+  extra?: { images?: number; ttsChars?: number; videoSec?: number },
 ) {
   try {
     await updateProject((p) => {
