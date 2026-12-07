@@ -123,13 +123,27 @@ const tools = [
   }),
   defineTool({
     name: "synthesize_voices",
-    description: "Voice narration (narrator voice) and dialogue (one fixed voice per character) for every shot.",
+    description: "Voice every shot: narration in the narrator voice, plus (Ken Burns mode only) dialogue in one fixed voice per character. In video mode the clips speak the dialogue.",
     parameters: z.object({ ids: z.array(z.string()).optional() }),
     execute: safe((a) => t.synthesizeVoices(a)),
   }),
   defineTool({
+    name: "set_render_mode",
+    description:
+      "Switch how shots move: video (default; each shot becomes a generated video clip with its own dialogue, about $1 to $2 per shot, capped at $30 per episode) or kenburns (the still panel with a slow zoom or pan, almost free). Clears voices, clips and the cost approval.",
+    parameters: z.object({ mode: z.enum(["video", "kenburns"]) }),
+    execute: safe((a) => t.setRenderMode(a)),
+  }),
+  defineTool({
+    name: "generate_shot_videos",
+    description:
+      "Video mode: turn each shot's panel into a video clip, 4 at a time (about 1 to 2 minutes per batch). A clip that fails twice, or would pass the $30 episode cap, uses Ken Burns instead. Pass ids to redo specific shots.",
+    parameters: z.object({ ids: z.array(z.string()).optional() }),
+    execute: safe((a) => t.generateShotVideos(a)),
+  }),
+  defineTool({
     name: "compose_video",
-    description: "Compose the final 9:16 video: Ken Burns motion, audio and burned-in subtitles.",
+    description: "Compose the final 9:16 video: the video clips (or Ken Burns motion), voices, music and burned-in subtitles.",
     parameters: z.object({}),
     execute: safe(() => t.composeFinalVideo()),
   }),
@@ -146,7 +160,8 @@ How you work:
 5. If the user asks for a change (edit a character, rewrite a shot, redraw a panel), use the edit tools, then continue from the plan.
 6. A user message may end with <selected kind="shot|sheet" id="..."> tags: workspace items the user attached (a shot, or a character sheet "id:state"), with their current details. Edit requests in that message, like "make her expression colder", refer to them. Do not repeat the tags back. For each attached item: redraw only that item with regenerate_shot or generate_character_sheets (ids: [that id], note: the request). If an item has no image yet, edit its text with update_shot or update_character instead. Redraws need the approved cost; before one, say it costs about $0.04, at most $0.12 with critic retries.
 7. Roles: the platform's editor is your user. The novel's author has licensed the work and owns its canon: when asking for the characters approval, say it is the author's check (faithful looks and personality). When asking for the storyboard approval, present the decision card, not the shot list: the logline, opening, payoff and ending, the viewer risks, the changes to the book (the author's check), then the other cuts as numbered choices. The editor answers with one of three things: approve (record_gate), a number (choose_alternative), or a note (write_storyboard with that note).
-8. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
+8. Render mode: video by default. The cost approval summary says the mode and, in video mode, that video stops at $30 per episode (shots past it use Ken Burns). If the user wants it cheaper or faster, offer set_render_mode kenburns.
+9. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;
 

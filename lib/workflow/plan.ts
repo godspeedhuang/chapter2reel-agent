@@ -1,3 +1,4 @@
+import { EPISODE_VIDEO_CAP_USD, renderMode } from "../media/timing";
 import type { GateId, Project } from "../types";
 
 // The state machine. It reads the project files and decides the one next step.
@@ -15,6 +16,7 @@ export type NextAction =
   | { type: "estimate_cost" }
   | { type: "render_shots"; pending: string[] }
   | { type: "synthesize_voices"; pending: string[] }
+  | { type: "generate_shot_videos"; pending: string[] }
   | { type: "compose_video" }
   | { type: "done" };
 
@@ -31,6 +33,9 @@ export interface WorkflowPlan {
     shots: number;
     imagesReady: number;
     audioReady: number;
+    /** Video mode only: shots with a clip, and shots that fell back to Ken Burns. */
+    clipsReady: number;
+    clipsFallback: number;
     video: boolean;
   };
   gates: Project["gates"];
@@ -43,9 +48,12 @@ export function computePlan(p: Project): WorkflowPlan {
   const pendingSheets = states.filter((x) => !x.s.sheet).map((x) => x.key);
   const pendingImages = p.shots.filter((s) => !s.image).map((s) => s.id);
   const pendingAudio = p.shots.filter((s) => !s.audio).map((s) => s.id);
+  const video = renderMode(p) === "video";
+  const pendingClips = video ? p.shots.filter((s) => !s.clip && !s.clipError).map((s) => s.id) : [];
   const flagged = [
     ...states.filter((x) => x.s.review && !x.s.review.passed).map((x) => `character ${x.key}`),
     ...p.shots.filter((s) => s.review && !s.review.passed).map((s) => `shot ${s.id}`),
+    ...(video ? p.shots.filter((s) => s.clipError).map((s) => `video ${s.id} (Ken Burns instead: ${s.clipError})`) : []),
   ];
 
   const progress = {
@@ -56,6 +64,8 @@ export function computePlan(p: Project): WorkflowPlan {
     shots: p.shots.length,
     imagesReady: p.shots.length - pendingImages.length,
     audioReady: p.shots.length - pendingAudio.length,
+    clipsReady: p.shots.filter((s) => s.clip).length,
+    clipsFallback: video ? p.shots.filter((s) => s.clipError).length : 0,
     video: !!p.video,
   };
   const base = { progress, gates: p.gates, flagged };
@@ -102,7 +112,7 @@ export function computePlan(p: Project): WorkflowPlan {
       ...base,
       stage: "render",
       next_action: { type: "request_approval", gate: "cost" },
-      why: `Images and voices will cost about $${p.cost.usd.toFixed(2)} (at most $${p.cost.maxUsd.toFixed(2)} if every image needs all retries). The user must approve the spend.`,
+      why: `${video ? "Images, voices and video clips" : "Images and voices"} will cost about $${p.cost.usd.toFixed(2)} (at most $${p.cost.maxUsd.toFixed(2)} with every retry).${video ? ` Video stops at $${EPISODE_VIDEO_CAP_USD} per episode; shots past that use Ken Burns.` : ""} The user must approve the spend.`,
     };
   // Nothing paid happens above this line: every image and voice comes after the cost gate.
   if (pendingSheets.length)
@@ -125,6 +135,13 @@ export function computePlan(p: Project): WorkflowPlan {
       stage: "render",
       next_action: { type: "synthesize_voices", pending: pendingAudio },
       why: `${pendingAudio.length} shot(s) still need narration and dialogue audio.`,
+    };
+  if (pendingClips.length)
+    return {
+      ...base,
+      stage: "render",
+      next_action: { type: "generate_shot_videos", pending: pendingClips },
+      why: `${pendingClips.length} shot(s) still need a video clip (about a minute each, 4 at a time).`,
     };
   if (!p.video)
     return {

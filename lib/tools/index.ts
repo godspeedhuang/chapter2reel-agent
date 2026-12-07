@@ -3,16 +3,18 @@ import path from "node:path";
 import { GoogleAuth } from "google-auth-library";
 import { z } from "zod";
 import { composeVideo } from "../media/compose";
-import { pcmToWav } from "../media/encode";
+import { pcmToWav, silentWav } from "../media/encode";
+import { EPISODE_VIDEO_CAP_USD, narrationEstimate, renderMode, videoCues, videoTiming } from "../media/timing";
+import { FatalMediaError, VIDEO_MODEL } from "../providers/omni";
 import { getProvider } from "../providers";
 import { PRICE, type MediaFile } from "../providers/types";
 import { loadProject, log, readProjectFile, resetProject, updateProject, writeProjectFile } from "../store";
-import type { Beat, Chapter, Character, GateId, ImageReview, Project, Shot, ShotTag } from "../types";
+import type { Beat, Chapter, Character, GateId, ImageReview, Project, RenderMode, Shot, ShotTag } from "../types";
 import { computePlan } from "../workflow/plan";
 import { DEFAULT_DIRECTION, DIRECTION_LABELS, type Direction, narrationTarget } from "../adapt/brief";
 import { EPISODE_MAX, EPISODE_MIN, inSource, measuredFacts, norm, runChecks, speechSeconds } from "../adapt/checks";
 import { type GenrePreset, PRESETS, getPreset, guessPreset } from "../presets";
-import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, decisionCardPrompt, sheetPrompt, shotPrompt, storyboardDigest, storyboardPrompt } from "./prompts";
+import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, decisionCardPrompt, sheetPrompt, shotPrompt, storyboardDigest, storyboardPrompt, videoPrompt } from "./prompts";
 
 // Plain async functions. lib/agent/tools.ts wraps them as CopilotKit tools,
 // and scripts/smoke.ts calls them directly to test the pipeline without an LLM agent.
@@ -493,24 +495,34 @@ export async function estimateCost() {
   const shots = p0.shots.filter((s) => !s.image).length;
   const images = sheets + shots;
   const reviews = images; // one vision call per image, priced like text: negligible
+  const video = renderMode(p0) === "video";
+  // In video mode the clip speaks the dialogue; TTS only voices the narration.
   const ttsCharacters = p0.shots
     .filter((s) => !s.audio)
-    .reduce((n, s) => n + s.narration.length + s.dialogue.reduce((m, d) => m + d.line.length, 0), 0);
+    .reduce((n, s) => n + s.narration.length + (video ? 0 : s.dialogue.reduce((m, d) => m + d.line.length, 0)), 0);
+  const videoSec = video ? p0.shots.filter((s) => !s.clip).reduce((n, s) => n + videoTiming(s, narrationEstimate(s)).seconds, 0) : 0;
+  const videoUsd = videoSec * PRICE.videoUsdPerSec;
+  // Worst case: every clip needs its one retry, but the episode cap stops video spend first.
+  const videoMax = Math.min(EPISODE_VIDEO_CAP_USD, videoUsd * 2);
   const expectedImages = Math.ceil(images * 1.5); // allow for critic retries
   const maxImages = images * (MAX_RETRIES + 1);
   const ttsUsd = (ttsCharacters / 1000) * PRICE.ttsUsdPer1kChars;
   const mock = provider.name === "mock";
-  const usd = mock ? 0 : expectedImages * PRICE.imageUsd + ttsUsd;
-  const maxUsd = mock ? 0 : maxImages * PRICE.imageUsd + ttsUsd;
+  const usd = mock ? 0 : expectedImages * PRICE.imageUsd + ttsUsd + videoUsd;
+  const maxUsd = mock ? 0 : maxImages * PRICE.imageUsd + ttsUsd + videoMax;
+  const videoNote = video
+    ? ` Video: ${videoSec} s of ${VIDEO_MODEL()} at ~$${PRICE.videoUsdPerSec}/s = $${videoUsd.toFixed(2)}; video stops at $${EPISODE_VIDEO_CAP_USD} per episode and any shot past that uses Ken Burns.${videoUsd > EPISODE_VIDEO_CAP_USD ? " This storyboard is over the cap, so its last shots will be Ken Burns." : ""}`
+    : " Render mode: Ken Burns (still panels, no video model).";
   const p = await updateProject((p) => {
     p.cost = {
       images: expectedImages,
       ttsCharacters,
       usd,
       maxUsd,
+      ...(video && { videoSec }),
       notes: mock
         ? "Mock media: no image or voice calls, $0."
-        : `${sheets} character sheets + ${shots} shots, ~1.5 attempts each (max ${MAX_RETRIES + 1}) at ~$${PRICE.imageUsd}/image, ${reviews} reviews, ${ttsCharacters} TTS characters. List-price estimate.`,
+        : `${sheets} character sheets + ${shots} shots, ~1.5 attempts each (max ${MAX_RETRIES + 1}) at ~$${PRICE.imageUsd}/image, ${reviews} reviews, ${ttsCharacters} TTS characters.${videoNote} List-price estimate.`,
     };
     p.gates.cost = { approved: false };
     log(p, `Estimated cost: $${usd.toFixed(2)}.`);
@@ -572,7 +584,8 @@ export async function regenerateShot(input: { id: string; note: string }) {
   return renderShots({ ids: [input.id] });
 }
 
-export async function synthesizeVoices(input: { ids?: string[] }) {
+/** Voice one shot. "full": narration and dialogue in TTS (Ken Burns). "narration": narration only (video mode). */
+async function voiceShot(id: string, kind: "full" | "narration") {
   const provider = getProvider();
   const p0 = await updateProject((p) => {
     p.narratorVoice ??= provider.voices.narrator;
@@ -580,34 +593,154 @@ export async function synthesizeVoices(input: { ids?: string[] }) {
   });
   const voiceOf = new Map(p0.characters.map((c) => [c.id, c.voice!]));
   const nameOf = new Map(p0.characters.map((c) => [c.id, c.name]));
-  const ids = p0.shots.filter((s) => !s.audio || input.ids?.includes(s.id)).map((s) => s.id);
-  const gap = 0.25;
-  for (const id of ids) {
-    const shot = (await loadProject()).shots.find((s) => s.id === id)!;
+  const shot = p0.shots.find((s) => s.id === id)!;
+  let wav: Buffer;
+  let t = 0;
+  let cues: { start: number; end: number; text: string }[] = [];
+  if (kind === "narration") {
+    // Mixed into the clip at videoTiming().narrAt by compose.
+    const r = shot.narration ? await provider.speech({ text: shot.narration, voice: p0.narratorVoice! }) : { wav: silentWav(0.1), durationSec: 0 };
+    wav = r.wav;
+    t = r.durationSec;
+    cues = videoCues(shot, nameOf, t);
+  } else {
+    const gap = 0.25;
     const lines = [
       ...(shot.narration ? [{ voice: p0.narratorVoice!, text: shot.narration, label: shot.narration }] : []),
       ...shot.dialogue.map((d) => ({ voice: voiceOf.get(d.speaker) ?? p0.narratorVoice!, text: d.line, label: `${nameOf.get(d.speaker) ?? d.speaker}: ${d.line}` })),
     ];
-    const pcm: Buffer[] = [];
-    const cues: { start: number; end: number; text: string }[] = [];
-    let t = 0.3;
-    pcm.push(Buffer.alloc(Math.round(0.3 * 24000) * 2));
+    const pcm: Buffer[] = [Buffer.alloc(Math.round(0.3 * 24000) * 2)];
+    t = 0.3;
     for (const l of lines) {
-      const { wav, durationSec } = await provider.speech({ text: l.text, voice: l.voice });
-      pcm.push(wav.subarray(44), Buffer.alloc(Math.round(gap * 24000) * 2));
-      cues.push({ start: t, end: t + durationSec, text: l.label });
-      t += durationSec + gap;
+      const r = await provider.speech({ text: l.text, voice: l.voice });
+      pcm.push(r.wav.subarray(44), Buffer.alloc(Math.round(gap * 24000) * 2));
+      cues.push({ start: t, end: t + r.durationSec, text: l.label });
+      t += r.durationSec + gap;
     }
-    const wav = pcmToWav(Buffer.concat(pcm), 24000);
-    const rel = await writeProjectFile(`audio/${id}.wav`, wav);
-    await updateProject((p) => {
-      const s = p.shots.find((s) => s.id === id)!;
-      Object.assign(s, { audio: rel, audioDurationSec: t, cues });
-      p.video = undefined;
+    wav = pcmToWav(Buffer.concat(pcm), 24000);
+  }
+  const rel = await writeProjectFile(`audio/${id}-${kind}.wav`, wav);
+  await updateProject((p) => {
+    const s = p.shots.find((s) => s.id === id)!;
+    Object.assign(s, { audio: rel, audioDurationSec: t, cues, voiceKind: kind });
+    p.video = undefined;
+  });
+}
+
+export async function synthesizeVoices(input: { ids?: string[] }) {
+  const p0 = await loadProject();
+  const video = renderMode(p0) === "video";
+  const ids = p0.shots.filter((s) => !s.audio || input.ids?.includes(s.id)).map((s) => s.id);
+  // A video-mode shot that already fell back to Ken Burns keeps full TTS.
+  for (const id of ids) await voiceShot(id, video && !p0.shots.find((s) => s.id === id)!.clipError ? "narration" : "full");
+  const p = await updateProject((p) => log(p, `Voiced ${ids.length} shot(s)${video ? " (narration only; the clips speak the dialogue)" : ""}.`));
+  return { voiced: ids, voices: Object.fromEntries([["narrator", p.narratorVoice], ...p.characters.map((c) => [c.name, c.voice])]), next: computePlan(p).next_action };
+}
+
+export async function setRenderMode(input: { mode: RenderMode }) {
+  const p = await updateProject((p) => {
+    if (renderMode(p) === input.mode) return;
+    p.renderMode = input.mode;
+    // Voices differ by mode (video clips speak their own dialogue), so voices, clips and the estimate start over.
+    for (const s of p.shots) Object.assign(s, { audio: undefined, audioDurationSec: undefined, cues: undefined, clip: undefined, clipSec: undefined, clipError: undefined, voiceKind: undefined });
+    p.cost = undefined;
+    p.gates.cost = { approved: false };
+    p.video = undefined;
+    log(p, `Render mode: ${input.mode === "video" ? "video clips" : "Ken Burns"}.`);
+  });
+  return { renderMode: renderMode(p), next: computePlan(p).next_action };
+}
+
+const VIDEO_BATCH = 4; // Omni allows 10 requests/min; 4 at a time keeps one batch around 1 to 2 minutes
+const videoSpent = (p: Project) => p.usage?.models[VIDEO_MODEL()]?.usd ?? 0;
+
+/** Video mode: one clip per shot, 4 at a time, one retry; a shot that still fails, or would pass the episode cap, uses Ken Burns. */
+export async function generateShotVideos(input: { ids?: string[] }) {
+  const p0 = await loadProject();
+  if (renderMode(p0) !== "video") throw new Error("Render mode is Ken Burns; there are no clips to generate.");
+  if (!p0.gates.cost.approved) throw new Error("The cost is not approved yet.");
+  const missing = p0.shots.filter((s) => !s.image || !s.audio).map((s) => s.id);
+  if (missing.length) throw new Error(`Render the panels and voices first: ${missing.join(", ")}`);
+  const ids = p0.shots.filter((s) => (!s.clip && !s.clipError) || input.ids?.includes(s.id)).map((s) => s.id);
+  const provider = getProvider();
+  const done: string[] = [];
+  const fallback: Record<string, string> = {};
+  let stopped: string | undefined;
+  let reserved = 0;
+
+  const one = async (id: string) => {
+    let p = await loadProject();
+    let shot = p.shots.find((s) => s.id === id)!;
+    if (shot.voiceKind !== "narration") {
+      await voiceShot(id, "narration");
+      p = await loadProject();
+      shot = p.shots.find((s) => s.id === id)!;
+    }
+    const { seconds } = videoTiming(shot, shot.audioDurationSec ?? 0);
+    const est = provider.name === "mock" ? 0 : seconds * PRICE.videoUsdPerSec;
+    if (videoSpent(p) + reserved + est > EPISODE_VIDEO_CAP_USD) return `episode video budget of $${EPISODE_VIDEO_CAP_USD} reached`;
+    reserved += est;
+    const sheetNames: string[] = [];
+    const images: MediaFile[] = [await asFile(shot.image!)];
+    for (const ref of shot.characters.slice(0, 5)) {
+      const [cid, sid = "default"] = ref.split(":");
+      const c = p.characters.find((c) => c.id === cid);
+      const st = c?.states.find((s) => s.id === sid) ?? c?.states.find((s) => s.id === "default");
+      if (c && st?.sheet) {
+        images.push(await asFile(st.sheet));
+        sheetNames.push(c.name);
+      }
+    }
+    const prompt = videoPrompt(p, p.shots.indexOf(shot), sheetNames);
+    let error = "";
+    try {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const clip = await provider.video({ prompt, images, seconds });
+          const rel = await writeProjectFile(`clips/${id}-${Date.now()}.mp4`, clip.data);
+          await updateProject((p) => {
+            Object.assign(p.shots.find((s) => s.id === id)!, { clip: rel, clipSec: seconds, clipError: undefined });
+            p.video = undefined;
+          });
+          return;
+        } catch (e) {
+          if (e instanceof FatalMediaError) throw e;
+          error = (e as Error).message.slice(0, 200);
+        }
+      }
+    } finally {
+      reserved -= est;
+    }
+    return error;
+  };
+
+  for (let i = 0; i < ids.length; i += VIDEO_BATCH) {
+    const batch = ids.slice(i, i + VIDEO_BATCH);
+    if (stopped) {
+      for (const id of batch) fallback[id] = stopped;
+      continue;
+    }
+    const results = await Promise.allSettled(batch.map(one));
+    results.forEach((r, k) => {
+      const id = batch[k];
+      if (r.status === "rejected") {
+        // Quota, billing or permission: stop asking the model (AGENTS.md), finish the episode with Ken Burns.
+        if (r.reason instanceof FatalMediaError) stopped ??= `stopped on a quota or billing error: ${r.reason.message.slice(0, 160)}`;
+        fallback[id] = stopped ?? (r.reason as Error).message.slice(0, 200);
+      } else if (r.value) fallback[id] = r.value;
+      else done.push(id);
     });
   }
-  const p = await updateProject((p) => log(p, `Voiced ${ids.length} shot(s).`));
-  return { voiced: ids, voices: Object.fromEntries([["narrator", p.narratorVoice], ...p.characters.map((c) => [c.name, c.voice])]), next: computePlan(p).next_action };
+  for (const [id, why] of Object.entries(fallback)) {
+    await updateProject((p) => {
+      Object.assign(p.shots.find((s) => s.id === id)!, { clip: undefined, clipSec: undefined, clipError: why });
+      p.video = undefined;
+    });
+    // Ken Burns needs the dialogue in TTS too. If TTS is also out of quota, the shot keeps its narration track.
+    if (!stopped) await voiceShot(id, "full").catch((e) => console.warn(`TTS for the ${id} fallback failed:`, (e as Error).message));
+  }
+  const p = await updateProject((p) => log(p, `Generated ${done.length} video clip(s)${Object.keys(fallback).length ? `; Ken Burns for ${Object.keys(fallback).join(", ")}` : ""}. Video spend this episode: $${videoSpent(p).toFixed(2)} of $${EPISODE_VIDEO_CAP_USD}.`));
+  return { generated: done, kenBurns: fallback, videoUsd: videoSpent(p), capUsd: EPISODE_VIDEO_CAP_USD, stopped, next: computePlan(p).next_action };
 }
 
 export async function composeFinalVideo() {
