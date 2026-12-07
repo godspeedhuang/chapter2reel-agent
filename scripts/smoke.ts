@@ -18,6 +18,7 @@ async function main() {
   await step("generate_character_sheets", () => t.generateCharacterSheets({}));
   await step("render_shots", () => t.renderShots({}));
   await step("synthesize_voices", () => t.synthesizeVoices({}));
+  await step("generate_shot_videos", () => t.generateShotVideos({}));
   await step("compose_video", () => t.composeFinalVideo());
   console.log(await t.getWorkflowPlan());
 }

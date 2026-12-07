@@ -9,7 +9,9 @@ let cached: MediaProvider | undefined;
 export function getProvider(): MediaProvider {
   if (cached) return cached;
   const real = createGeminiProvider();
-  cached = (process.env.MEDIA_BACKEND || "mock").toLowerCase() === "vertex" ? real : { ...mockProvider, json: real.json };
+  // offline: text is mocked too (free, no network), for checking the pipeline end to end.
+  const backend = (process.env.MEDIA_BACKEND || "mock").toLowerCase();
+  cached = backend === "vertex" ? real : backend === "offline" ? mockProvider : { ...mockProvider, json: real.json };
   return cached;
 }
 

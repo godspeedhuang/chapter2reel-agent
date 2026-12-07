@@ -34,12 +34,14 @@ image_tag      = "v1"
 
 # Step 6: Vertex quota caps (see README for how to find quota ids).
 vertex_quota_caps = [
-  # The app never calls Veo (video); block it so a bug or a stray call cannot
+  # Veo (video) was blocked at 0; set back to the 5/min default on 2026-12-07 to
+  # test video models for the render step (increase = true: 0 -> 5). The kill
+  # switch and budget alerts still bound spend. Old note: block it so a bug or a stray call cannot
   # spend on it. The text model has no per-project quota (see README step 6);
   # TTS already defaults to 10 requests/min.
-  { name = "veo-3-1-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-generate-001" }, value = 0 },
-  { name = "veo-3-1-fast-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-fast-generate-001" }, value = 0 },
-  { name = "veo-3-1-lite-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-lite-generate-001" }, value = 0 },
+  { name = "veo-3-1-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-generate-001" }, value = 5, increase = true },
+  { name = "veo-3-1-fast-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-fast-generate-001" }, value = 5, increase = true },
+  { name = "veo-3-1-lite-off", quota_id = "LongRunningPredictRequestsPerMinutePerProjectPerBaseModel", dimensions = { region = "us-central1", base_model = "veo-3.1-lite-generate-001" }, value = 5, increase = true },
 ]
 # Only needed for an entry with increase = true.
 # quota_contact_email = "you@example.com"

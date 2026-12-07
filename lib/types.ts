@@ -140,7 +140,17 @@ export interface Shot {
   audioDurationSec?: number;
   /** Subtitle cues relative to the start of this shot. */
   cues?: { start: number; end: number; text: string }[];
+  /** Video mode: the generated clip (720p, own dialogue and ambience) and its requested length. */
+  clip?: string;
+  clipSec?: number;
+  /** Video mode: why the clip failed after a retry. The shot then falls back to Ken Burns. */
+  clipError?: string;
+  /** What the audio track holds: "full" = narration and dialogue (Ken Burns), "narration" = voice-over only (video). */
+  voiceKind?: "full" | "narration";
 }
+
+/** "video": each shot is a generated video clip; "kenburns": the still panel with slow zoom or pan. */
+export type RenderMode = "video" | "kenburns";
 
 export interface ImageReview {
   score: number; // 0-100
@@ -155,6 +165,8 @@ export interface CostEstimate {
   usd: number;
   /** Worst case: every image takes all critic retries. */
   maxUsd: number;
+  /** Video mode: seconds of generated video. */
+  videoSec?: number;
   notes: string;
 }
 
@@ -164,6 +176,7 @@ export interface Usage {
   usd: number;
   images: number;
   ttsChars: number;
+  videoSec?: number;
   models: Record<string, { calls: number; inputTokens: number; outputTokens: number; usd: number }>;
   /** Models with tokens but no known price (their spend is missing from usd). */
   unpriced?: string[];
@@ -202,6 +215,8 @@ export interface Project {
   cost?: CostEstimate;
   usage?: Usage;
   narratorVoice?: string;
+  /** Default "video" (lib/media/timing.ts renderMode). */
+  renderMode?: RenderMode;
   video?: string;
   /** Short log of what the agent did, newest last. Shown in the UI. */
   log: { at: string; message: string }[];

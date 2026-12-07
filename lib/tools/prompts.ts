@@ -79,6 +79,10 @@ Timing (you are also the editor of the cut):
 - Give each shot the length its content needs: a line of dialogue takes as long as it takes to say (about 2.5 words per second); a reaction close-up about 2 seconds; establishing a place about 3; the payoff moment can hold longer. Cut fast in the hook, let the payoff breathe. No padding: if a shot has nothing to show for 8 seconds, it should be shorter or split.
 - Most shots carry dialogue (an exchange of 2 or 3 short lines); voice-over in at most ${narrationShots(direction)} shot(s). Everything else is dialogue, faces, action and overlay text.
 
+Who is on screen (the shots become video clips, and a visible mouth moves whenever a voice plays):
+- characters lists only who is visible. A dialogue speaker who is not in characters is off screen, heard only.
+- In a voice-over shot, and while an off-screen character speaks, frame the visible characters so their mouths do not show: from behind, over the shoulder, turned away toward a window, hands or feet, or a wide shot. Say this framing in visual and camera.
+
 Firm limits: 50 to 70 seconds; only characters from the cast; mark invented beats.
 
 Cast (approved by the author):
@@ -151,7 +155,51 @@ ${refs}${prev}
 Draw every character exactly as in their reference sheet (same face, hair, eyes, outfit).
 Location: ${shot.scene}.
 Camera: ${shot.shotSize ? `${shot.shotSize} shot, ` : ""}${shot.camera}.
-What happens: ${shot.visual}` + fixNotes.map((n) => `\nFix from the last attempt: ${n}`).join("");
+What happens: ${shot.visual}${hiddenMouth(shot) ? "\nNo visible character's mouth shows in this panel (seen from behind, turned away, or hands only): the voice in this shot is a voice-over or someone off screen." : ""}` + fixNotes.map((n) => `\nFix from the last attempt: ${n}`).join("");
+}
+
+/** A voice plays that no visible character speaks: narration, or a speaker who is off screen. */
+function hiddenMouth(shot: Shot) {
+  const on = new Set(shot.characters.map((c) => c.split(":")[0]));
+  return !!shot.narration || shot.dialogue.some((d) => !on.has(d.speaker));
+}
+
+/** Prompt for one video clip. images[0] is the storyboard panel, the rest are sheets in `sheetNames` order. */
+export function videoPrompt(p: Project, i: number, sheetNames: string[]) {
+  const s = p.shots[i];
+  const char = (id: string) => p.characters.find((c) => c.id === id.split(":")[0]);
+  const name = (id: string) => char(id)?.name ?? id;
+  const look = (ref: string) => {
+    const c = char(ref);
+    const st = c?.states.find((x) => x.id === (ref.split(":")[1] ?? "default"));
+    return c && `${c.name}: ${c.appearance}${st?.change ? ` Now: ${st.change}` : ""}`;
+  };
+  const on = s.characters.map((c) => c.split(":")[0]);
+  const off = [...new Set(s.dialogue.map((d) => d.speaker).filter((sp) => !on.includes(sp)))];
+  const lines = s.dialogue
+    .map((d) => on.includes(d.speaker)
+      ? `${name(d.speaker)} (on screen, lips move) says: "${d.line}"`
+      : `${name(d.speaker)} (OFF SCREEN, heard only, never shown) says: "${d.line}" Meanwhile ${on.map(name).join(" and ") || "nobody on screen"} keeps the mouth CLOSED and listens.`)
+    .join("\n");
+  const prev = p.shots[i - 1];
+  const next = p.shots[i + 1];
+  return [
+    `Animated shot ${s.id} in this style: ${p.style}. Vertical 9:16, part of one continuous story.`,
+    `Image 1: the FIRST FRAME of the video; start exactly from it.${sheetNames.map((n, k) => ` Image ${k + 2}: character reference sheet for ${n} (front, side, back), for looks only, not a frame.`).join("")}`,
+    "ONE continuous shot with no cuts, no scene changes and no new locations inside the clip.",
+    `On screen: ${on.map(name).join(", ") || "nobody"}.${off.length ? ` Off screen (heard only, never shown): ${off.map(name).join(", ")}.` : ""} Only the characters listed on screen appear; no other people, no faces in windows or the background.`,
+    `Character looks, never change them:\n${[...s.characters, ...off].map(look).filter(Boolean).map((l) => `- ${l}`).join("\n")}`,
+    prev && !s.sceneBreak && `Previous shot (already happened): ${prev.visual}`,
+    `This shot: ${s.visual}`,
+    `Camera: ${s.shotSize ? `${s.shotSize} shot, ` : ""}${s.camera}.`,
+    lines && `Dialogue, in this order:\n${lines}`,
+    s.narration && (lines
+      ? "After the dialogue the rest of the clip is quiet: nobody speaks, all mouths stay closed, ambience only (a voice-over is added later)."
+      : "Nobody speaks in this shot: no voices, all mouths closed, only ambience and sound effects (a voice-over is added later)."),
+    next && `Next shot (do not show it): ${next.visual}`,
+    lines && "Speak the lines continuously in order with no silent pause longer than 0.5 s; every line is fully spoken before the clip ends.",
+    "Natural ambient sound. No on-screen text, no subtitles, no music.",
+  ].filter(Boolean).join("\n");
 }
 
 export const SHEET_RUBRIC = `You are a strict art director reviewing a character reference sheet.

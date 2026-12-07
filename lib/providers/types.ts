@@ -24,6 +24,8 @@ export interface MediaProvider {
   image(req: { prompt: string; refs: MediaFile[]; aspect: "9:16" | "16:9"; label: string }): Promise<MediaFile>;
   review(req: { image: MediaFile; refs: MediaFile[]; rubric: string }): Promise<ImageReview>;
   speech(req: { text: string; voice: string }): Promise<{ wav: Buffer; durationSec: number }>;
+  /** A 9:16 video clip with its own dialogue and ambience; images are the panel, then character sheets. */
+  video(req: { prompt: string; images: MediaFile[]; seconds: number }): Promise<MediaFile>;
   /** Voice names the speech() call accepts. */
   voices: { narrator: string; pool: string[] };
 }
@@ -32,4 +34,6 @@ export interface MediaProvider {
 export const PRICE = {
   imageUsd: 0.034,
   ttsUsdPer1kChars: 0.02,
+  /** Gemini Omni 1.2 Flash, 720p; estimate from round 1 (2026-12-07), not yet checked against the bill. */
+  videoUsdPerSec: 0.15,
 };

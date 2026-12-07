@@ -1,3 +1,4 @@
+import { placeholderClip } from "../media/compose";
 import { hashString, placeholderPng, silentWav } from "../media/encode";
 import { recordUsage } from "../usage";
 import type { MediaProvider } from "./types";
@@ -27,6 +28,10 @@ export const mockProvider: MediaProvider = {
     const words = text.trim().split(/\s+/).length;
     const durationSec = Math.max(1.2, words / 2.6);
     return { wav: silentWav(durationSec), durationSec };
+  },
+  async video({ seconds }) {
+    await recordUsage("mock", {}, { videoSec: seconds });
+    return { mime: "video/mp4", data: await placeholderClip(seconds) };
   },
   voices: { narrator: "Narrator", pool: ["Voice-A", "Voice-B", "Voice-C", "Voice-D", "Voice-E", "Voice-F"] },
 };
