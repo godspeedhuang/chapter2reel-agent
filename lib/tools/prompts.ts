@@ -55,6 +55,11 @@ YOUR CORE JOB: DRAMATIZE. A novel is told by a narrator; a drama is driven by ch
 - Background and world facts come out inside an exchange with some friction (a question, a tease, a refusal), not as explanation.
 - Write new lines where the chapter has none, true to the characters and to what happens; cite the passage each one dramatizes in "source".
 - Example of the move: narration "She hated not having a choice." becomes the lead asking the driver "Did anyone ask whether I wanted this?" and the driver answering "Nobody here asks, girl." Two lines, a relationship, a conflict, and still the book.
+Why this is the attention move, and how to do it well:
+- On a phone, a face saying a line holds a thumb better than a voice over scenery. Muted viewers read the subtitles, so keep each line short enough to read at a glance (about 12 words or fewer).
+- Every exchange is a small hook: a question asked is a question the viewer wants answered. Give each exchange friction or a turn (a question, a refusal, a tease, a warning, a reveal), so something new lands about every 10 seconds.
+- After a line that matters, cut to the listener's reaction (close-up, tag reaction): the reaction tells the viewer how to feel.
+- End on a line, a look or a sting that leaves something open, never on a narrated summary such as "things would never be the same".
 
 ${SHORT_DRAMA_GUIDE}
 
