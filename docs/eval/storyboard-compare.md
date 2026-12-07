@@ -1,33 +1,35 @@
 # Storyboard: original prompt vs short-drama guidance
 
-Generated 2026-12-07T00:47 by scripts/compare-storyboard.ts. The judge sees both storyboards unlabeled, twice with the order swapped; numbers are preferences out of 2 (a tie counts 0.5).
+Generated 2026-12-07T01:36 by scripts/compare-storyboard.ts. The judge sees both storyboards unlabeled, twice with the order swapped; numbers are preferences out of 2 (a tie counts 0.5).
 
 ## Forge of Destiny: Prologue-Smelting (preset: Cultivation / xianxia underdog)
 
 | | Baseline (original prompt) | With short-drama guidance |
 |---|---|---|
-| Judge prefers for the hook (of 2 orderings) | 1 | 1 |
-| Judge prefers for the ending | 1 | 1 |
-| Judge prefers for clarity | 2 | 0 |
+| Judge prefers for the hook (of 2 orderings) | 0 | 2 |
+| Judge prefers for the ending | 0 | 2 |
+| Judge prefers for clarity | 1 | 1 |
 | Judge prefers for faithfulness | 2 | 0 |
-| Judge would watch episode 2 after | 1 | 1 |
-| Estimated runtime (s) | 75 | 38 |
-| Narration share of spoken words (%) | 83 | 15 |
-| Dialogue lines | 4 | 7 |
-| Dialogue grounded in the chapter, verbatim or dramatized from a cited passage (%) | 100 | 100 |
+| Judge would watch episode 2 after | 0 | 2 |
+| Episode length in the video (s) | 82 | 52 |
+| Shots | 8 | 8 |
+| Narration share of spoken words (%) | 77 | 0 |
+| Dialogue lines | 7 | 7 |
+| Dialogue grounded in the chapter, verbatim or dramatized from a cited passage (%) | 86 | 100 |
 | Characters on screen | 2 | 2 |
-| Measured hints satisfied | not measured | 8/11 |
+| Measured hints satisfied | not measured | 11/12 |
 | Decision card for the reviewer | none | yes, 2 other cut(s) |
 
-Episode plan: Ep 1 "The Argent Sect Threshold"
+Episode plan: Ep 1 "The Argent Sect"
 
-Opening chosen by the writer: Loners tend to have trouble. You can’t watch your back all the time, you know?
+Opening chosen by the writer: The carriage lurches violently as it arrives at the mountain gate.
 
-Judge, baseline shown first: Storyboard A stays much closer to the source text's atmosphere and internal character beats, delivering a grounded adaptation with strong cinematic pacing for a vertical format. Storyboard B adds unfaithful dialogue and alters the protagonist's demeanor right from the start.
+Judge, baseline shown first: Storyboard B uses high-energy camera movement, snappy pacing, and a strong character-driven punchline to immediately hook vertical-video viewers. Storyboard A remains far too slow and descriptive for the short-form format.
 
-Judge, adaptation shown first: Storyboard B captures the original carriage atmosphere and internal monologue much better, making it a faithful adaptation. However, Storyboard A creates a much punchier vertical video format with stronger visual tension in the first 3 seconds and a dramatic cliffhanger.
+Judge, adaptation shown first: Storyboard A uses dynamic vertical-drama pacing with a strong visual and verbal hook right at the start, making it far more likely to retain viewers who might otherwise swipe away. Storyboard B stays too faithful to the sluggish opening of the written chapter, which drags for a 60-second format.
 
 Adaptation log:
-- find-hook: Opening on Dong Fu's warning about loners. (To grab thrill-seeking viewers in the first 3 seconds with immediate danger.)
-- compress: Cut the entire internal monologue about her mother and childhood. (Vertical shorts cannot spare time for lengthy prose backstory.)
-- externalize: Turned her inner decision to look presentable into dialogue and physical actions with the uniform. (Drama requires external action and spoken or brief VO rather than internal text.)
+- find-hook: Opening on the carriage jolt and danger instead of prose about the landscape. (Vertical drama viewers require immediate conflict within the first 3 seconds to prevent swiping.)
+- front-load: Establishing the grey disciple uniform and new environment right at the start. (Visual clarity on a mobile screen demands immediate context over internal monologue.)
+- externalize: Turning Ling Qi's internal resistance into spoken dialogue about choice and independence. (Dialogues and direct actions hold attention better than narration in short video formats.)
+- compress: Skipping background memories of her mother and childhood to focus entirely on arrival. (A 60-second runtime allows only one core event and scene sequence.)
