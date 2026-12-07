@@ -31,7 +31,11 @@ export const mockProvider: MediaProvider = {
   },
   async video({ seconds }) {
     await recordUsage("mock", {}, { videoSec: seconds });
-    return { mime: "video/mp4", data: await placeholderClip(seconds) };
+    return { mime: "video/mp4", data: await placeholderClip(seconds), interactionId: `mock-${Date.now()}` };
+  },
+  async editVideo({ seconds }) {
+    await recordUsage("mock", {}, { videoSec: seconds });
+    return { mime: "video/mp4", data: await placeholderClip(seconds), interactionId: `mock-${Date.now()}` };
   },
   voices: { narrator: "Narrator", pool: ["Voice-A", "Voice-B", "Voice-C", "Voice-D", "Voice-E", "Voice-F"] },
 };

@@ -142,6 +142,13 @@ const tools = [
     execute: safe((a) => t.generateShotVideos(a)),
   }),
   defineTool({
+    name: "revise_shot_video",
+    description:
+      "Video mode: fix one existing clip without starting over, e.g. 'her mouth stays closed', 'no people in the background', 'make the light colder'. A follow-up edit of the same clip: framing, timing and everything the note does not mention stay. Costs about as much as a new clip (~$0.15/s) and counts toward the $30 episode cap. For a different action or composition, use update_shot and generate_shot_videos instead.",
+    parameters: z.object({ id: z.string(), note: z.string() }),
+    execute: safe((a) => t.reviseShotVideo(a)),
+  }),
+  defineTool({
     name: "compose_video",
     description: "Compose the final 9:16 video: the video clips (or Ken Burns motion), voices, music and burned-in subtitles.",
     parameters: z.object({}),
@@ -161,7 +168,8 @@ How you work:
 6. A user message may end with <selected kind="shot|sheet" id="..."> tags: workspace items the user attached (a shot, or a character sheet "id:state"), with their current details. Edit requests in that message, like "make her expression colder", refer to them. Do not repeat the tags back. For each attached item: redraw only that item with regenerate_shot or generate_character_sheets (ids: [that id], note: the request). If an item has no image yet, edit its text with update_shot or update_character instead. Redraws need the approved cost; before one, say it costs about $0.04, at most $0.12 with critic retries.
 7. Roles: the platform's editor is your user. The novel's author has licensed the work and owns its canon: when asking for the characters approval, say it is the author's check (faithful looks and personality). When asking for the storyboard approval, present the decision card, not the shot list: the logline, opening, payoff and ending, the viewer risks, the changes to the book (the author's check), then the other cuts as numbered choices. The editor answers with one of three things: approve (record_gate), a number (choose_alternative), or a note (write_storyboard with that note).
 8. Render mode: video by default. The cost approval summary says the mode and, in video mode, that video stops at $30 per episode (shots past it use Ken Burns). If the user wants it cheaper or faster, offer set_render_mode kenburns.
-9. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
+9. Video mode: when the user wants a fix to a shot's clip (mouths moving during narration, extra people, a lighting or color change, an object to remove), use revise_shot_video with the shot id and the fix as a short note; before it, say it costs about as much as the clip did. Use regenerate_shot only to change the still panel, and update_shot plus generate_shot_videos when the action itself must change.
+10. If the plan lists flagged items (failed the critic after retries), mention them and offer to redraw with a note.
 
 Keep messages short and concrete. Write in English unless the user writes in another language.`;
 

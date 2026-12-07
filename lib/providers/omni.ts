@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
 import { recordUsage } from "../usage";
-import type { MediaFile } from "./types";
+import type { MediaFile, VideoClip } from "./types";
 
 // Gemini Omni video through the Vertex v1beta1 Interactions API (ADC only). Tried 2026-12-07 in
 // scripts/video-sequence.ts: images must be gs:// URIs, so inputs are uploaded to GCS_BUCKET first (named by
@@ -31,17 +31,18 @@ async function upload(f: MediaFile) {
 
 type Interaction = { id?: string; status?: string; steps?: { content?: { type: string; data?: string }[] }[] };
 
-export async function omniVideo({ prompt, images, seconds }: { prompt: string; images: MediaFile[]; seconds: number }): Promise<MediaFile> {
-  const base = `https://aiplatform.googleapis.com/v1beta1/projects/${PROJECT()}/locations/global/interactions`;
-  const headers = async () => ({ Authorization: `Bearer ${await token()}`, "x-goog-user-project": PROJECT(), "Content-Type": "application/json" });
-  const input = [{ type: "text", text: prompt }, ...(await Promise.all(images.slice(0, 6).map(upload)))];
-  const r = await fetch(base, {
+const BASE = () => `https://aiplatform.googleapis.com/v1beta1/projects/${PROJECT()}/locations/global/interactions`;
+const headers = async () => ({ Authorization: `Bearer ${await token()}`, "x-goog-user-project": PROJECT(), "Content-Type": "application/json" });
+
+/** One background interaction: submit, poll until done (never resubmitted), meter the seconds, return the clip. */
+async function interact(body: Record<string, unknown>, seconds: number): Promise<VideoClip> {
+  const r = await fetch(BASE(), {
     method: "POST",
     headers: await headers(),
     body: JSON.stringify({
       model: VIDEO_MODEL(),
       background: true,
-      input,
+      ...body,
       response_format: [{ type: "video", aspect_ratio: "9:16", duration: `${seconds}s`, resolution: "720p", delivery: "inline" }],
     }),
   });
@@ -56,11 +57,23 @@ export async function omniVideo({ prompt, images, seconds }: { prompt: string; i
     if (j.status === "failed" || j.status === "cancelled") throw new Error(`Video ${j.status}: ${JSON.stringify(j).slice(0, 400)}`);
     if (Date.now() - t0 > TIMEOUT_MS) throw new Error(`Video timed out (interaction ${j.id} left running)`);
     await new Promise((res) => setTimeout(res, POLL_MS));
-    j = (await (await fetch(`${base}/${j.id}`, { headers: await headers() })).json()) as Interaction;
+    j = (await (await fetch(`${BASE()}/${j.id}`, { headers: await headers() })).json()) as Interaction;
   }
   const v = j.steps?.flatMap((s) => s.content ?? []).find((c) => c.type === "video" && c.data);
   if (!v?.data) throw new Error(`Video returned no clip: ${JSON.stringify(j).slice(0, 400)}`);
   // Billed per second of video; metered at the list estimate in PRICE (usage.ts).
   await recordUsage(VIDEO_MODEL(), {}, { videoSec: seconds });
-  return { mime: "video/mp4", data: Buffer.from(v.data, "base64") };
+  return { mime: "video/mp4", data: Buffer.from(v.data, "base64"), interactionId: j.id };
+}
+
+export async function omniVideo({ prompt, images, seconds }: { prompt: string; images: MediaFile[]; seconds: number }): Promise<VideoClip> {
+  const input = [{ type: "text", text: prompt }, ...(await Promise.all(images.slice(0, 6).map(upload)))];
+  return interact({ input }, seconds);
+}
+
+// Multi-turn edit: Omni keeps the earlier clip (stored server-side; store is left at its default) and changes
+// only what the prompt names. Not yet tried against the real API (2026-12-07): whether duration may differ from
+// the source clip, and how long an interaction stays editable, are unknown.
+export async function omniEditVideo({ interactionId, prompt, seconds }: { interactionId: string; prompt: string; seconds: number }): Promise<VideoClip> {
+  return interact({ previous_interaction_id: interactionId, input: [{ type: "text", text: prompt }] }, seconds);
 }

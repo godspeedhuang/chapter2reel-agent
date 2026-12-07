@@ -143,6 +143,8 @@ export interface Shot {
   /** Video mode: the generated clip (720p, own dialogue and ambience) and its requested length. */
   clip?: string;
   clipSec?: number;
+  /** Video mode: the Omni interaction that made the current clip; revise_shot_video edits from it. */
+  clipInteraction?: string;
   /** Video mode: why the clip failed after a retry. The shot then falls back to Ken Burns. */
   clipError?: string;
   /** What the audio track holds: "full" = narration and dialogue (Ken Burns), "narration" = voice-over only (video). */

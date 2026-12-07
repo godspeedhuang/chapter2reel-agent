@@ -2,7 +2,7 @@ import { GoogleGenAI, Modality } from "@google/genai";
 import { z } from "zod";
 import { pcmToWav, wavDuration } from "../media/encode";
 import { genaiTokens, recordUsage } from "../usage";
-import { omniVideo } from "./omni";
+import { omniEditVideo, omniVideo } from "./omni";
 import type { MediaFile, MediaProvider } from "./types";
 
 // Vertex AI through ADC (gcloud auth application-default login); the org disallows API keys.
@@ -114,6 +114,7 @@ Return JSON: {"score": 0-100, "issues": ["short, concrete problems"]}. Score 70+
     },
 
     video: omniVideo,
+    editVideo: omniEditVideo,
 
     voices: {
       narrator: "Charon",
