@@ -13,6 +13,8 @@ At the existing storyboard gate the reviewer reads the card, not the shot list, 
 
 Guidance, not rules: the writer decides how to apply it. The only firm limits are about 60 seconds, only approved characters, and invented material marked.
 
+Second lesson (round 3): the guided writer still ran 21 to 35 s and the judge preferred the original prompt. The cause was the same in both versions: narration copied from the book. A novel is told by a narrator; a drama is driven by characters. So the writer's core job is now to dramatize: inner thoughts and background become exchanges with someone in the scene (new lines allowed, each citing the passage it dramatizes in `source`), voice-over in at most 1, 2 or 3 shots by audience, 2 or 3 lines per shot. The episode plan and adaptation log moved to the story editor, so the writer spends its output on the scenes. Grounded dialogue (verbatim or dramatized from a cited passage) replaces verbatim-only fidelity.
+
 Lessons from the first run on the demo chapter (a quiet carriage ride, little conflict): with a long, soft brief, flash-lite fell back to the chapter's order plus voice-over (26 s, 73% narration, two audience cuts nearly identical). So the writer now (1) states who the cut is for first and again at the end, with a concrete example per audience; (2) lists 3 to 5 hook candidates from the whole chapter before choosing the opening, so a later moment can be front-loaded; (3) gets a word budget (140 to 170 spoken words) and a voice-over budget per audience (2, 3 or 4 shots). Length is physical, so a draft outside 45 to 75 s is resized once (length only). `STORYBOARD_MODEL` can put a stronger model on this one call (ask the owner).
 
 ## Business framing

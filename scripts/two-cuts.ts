@@ -35,7 +35,7 @@ async function main() {
     md.push("| Shot | Beat | Size | What we see | Words |", "|---|---|---|---|---|");
     for (const s of p.shots) {
       const beat = a.beats.find((b) => b.id === s.beatId);
-      const words = [s.overlay ? `[${s.overlay}]` : "", s.narration ? `VO: ${s.narration}` : "", ...s.dialogue.map((d) => `${names.get(d.speaker) ?? d.speaker}: ${d.line}`)].filter(Boolean).join(" / ");
+      const words = [s.overlay ? `[${s.overlay}]` : "", s.narration ? `VO: ${s.narration}` : "", ...s.dialogue.map((d) => `${names.get(d.speaker) ?? d.speaker}: ${d.line}${d.source ? " (dramatized)" : ""}`)].filter(Boolean).join(" / ");
       md.push(`| ${s.id} | ${beat?.fn ?? ""} | ${s.shotSize ?? ""} | ${s.visual.replace(/\|/g, "/")} | ${words.replace(/\|/g, "/")} |`);
     }
     const c = a.card;

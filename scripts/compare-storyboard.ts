@@ -98,7 +98,8 @@ function metrics(shots: Shot[], text: string) {
     shots: shots.length,
     estSec: Math.round(shots.reduce((t, s) => t + shotSeconds(s), 0)),
     narrationShare: spoken ? Math.round((100 * narr) / spoken) : 0,
-    dialogueFromSource: lines.length ? Math.round((100 * lines.filter((d) => inSource(d.line, src)).length) / lines.length) : 100,
+    dialogueFromSource: lines.length ? Math.round((100 * lines.filter((d) => inSource(d.line, src) || (!!d.source && inSource(d.source, src))).length) / lines.length) : 100,
+    dialogueLines: lines.length,
     cast: new Set(shots.flatMap((s) => s.characters.map((c) => c.split(":")[0]))).size,
   };
 }
@@ -157,7 +158,8 @@ async function main() {
       row("Judge would watch episode 2 after", 2 - r.wins.nextEpisode, r.wins.nextEpisode),
       row("Estimated runtime (s)", b.metrics.estSec, a.metrics.estSec),
       row("Narration share of spoken words (%)", b.metrics.narrationShare, a.metrics.narrationShare),
-      row("Dialogue lines found in the chapter (%)", b.metrics.dialogueFromSource, a.metrics.dialogueFromSource),
+      row("Dialogue lines", b.metrics.dialogueLines, a.metrics.dialogueLines),
+      row("Dialogue grounded in the chapter, verbatim or dramatized from a cited passage (%)", b.metrics.dialogueFromSource, a.metrics.dialogueFromSource),
       row("Characters on screen", b.metrics.cast, a.metrics.cast),
       row("Measured hints satisfied", "not measured", passed),
       row("Decision card for the reviewer", "none", a.card ? `yes, ${a.card.alternatives.length} other cut(s)` : "no"),
