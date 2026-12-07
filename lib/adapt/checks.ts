@@ -24,6 +24,16 @@ export function inSource(quote: string, sourceNorm: string) {
 }
 
 /** Seconds of speech in a shot, plus a small pad; at least the image hold time. */
+/** Seconds needed just to say the shot's lines (0 for a shot without words). */
+export function speechSeconds(s: Pick<Shot, "narration" | "dialogue">) {
+  const w = words(s.narration) + s.dialogue.reduce((n, d) => n + words(d.line), 0);
+  return w ? w / WORDS_PER_SEC + 0.3 : 0;
+}
+
+/** Episode length range: the writer decides where in it the episode lands. */
+export const EPISODE_MIN = 50;
+export const EPISODE_MAX = 70;
+
 export function shotSeconds(s: Pick<Shot, "narration" | "dialogue">) {
   const w = words(s.narration) + s.dialogue.reduce((n, d) => n + words(d.line), 0);
   // A shot without words still holds long enough to read the picture.
@@ -35,8 +45,10 @@ export function runChecks(beats: Beat[], shots: Shot[], preset: GenrePreset, cha
   const out: CheckResult[] = [];
   const add = (id: string, passed: boolean, hard: boolean, detail: string) => out.push({ id, passed, hard, detail });
 
-  const estSec = shots.reduce((t, s) => t + shotSeconds(s), 0);
-  add("runtime", estSec >= 45 && estSec <= 75, false, `Estimated ${estSec.toFixed(0)} s of speech (target 50 to 70 s).`);
+  // Planned length: each shot's duration as the writer set it (extended only where its lines needed more).
+  const estSec = shots.reduce((t, s) => t + (s.durationSec || shotSeconds(s)), 0);
+  add("runtime", estSec >= EPISODE_MIN && estSec <= EPISODE_MAX, false, `Episode runs ${estSec.toFixed(0)} s (range ${EPISODE_MIN} to ${EPISODE_MAX} s).`);
+  add("shot_count", shots.length >= 6 && shots.length <= 10, false, `${shots.length} shots (6 to 10, as the content needs).`);
 
   const first = beats[0];
   add("hook_first", !!first && first.fn === "hook" && first.intensity >= 7 && shots[0]?.beatId === first.id, false,

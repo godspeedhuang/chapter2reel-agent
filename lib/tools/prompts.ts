@@ -38,13 +38,14 @@ const SHOT_FIELDS = `Each shot:
 - tags: any of reaction, ui-overlay, before-after, reverse-shot, silence, flashback, when they apply.
 - overlay: short on-screen text (a system window, a countdown, a technique name), or "".
 - sceneBreak: true when the location or time changes from the previous shot.
-- durationSec: 3 to 10.`;
+- durationSec: how long this shot stays on screen, 2 to 10 seconds, decided by what happens in it (see the timing guide).
+- durationReason: a few words on why this length (e.g. "two-line exchange", "reaction beat", "establish the plaza", "hold on the payoff").`;
 
 function castList(p: Project) {
   return p.characters.map((c) => `- ${c.id} (${c.name}, ${c.role}): ${c.personality}; states: ${c.states.map((s) => s.id).join(", ")}`).join("\n");
 }
 
-export function storyboardPrompt(p: Project, preset: GenrePreset, direction: Direction, targetShots: number, notes: string[] = [], previous?: string) {
+export function storyboardPrompt(p: Project, preset: GenrePreset, direction: Direction, targetShots: number | undefined, notes: string[] = [], previous?: string) {
   return `You are the head writer of a vertical short-drama adaptation of a licensed web novel. Write episode 1 as a storyboard.
 
 WHO THIS CUT IS FOR (the most important instruction):
@@ -70,14 +71,15 @@ Fill the fields in this order:
 1. hookCandidates: scan the WHOLE chapter and list the 3 to 5 most gripping moments for this audience (a line, an image, a threat, a reveal), each with a short exact quote and why it would stop a thumb. They can come from anywhere, including the end.
 2. chosenHook: which candidate opens episode 1 and why. Prefer front-loading a later moment over opening on scenery or a quiet start.
 3. beats (3 to 7) for episode 1: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity 0 to 10, sourceQuote (5 to 25 words copied exactly from the chapter, or "" if invented), invented, musicRole (hook | build | tension | payoff | cliffhanger), targetSec.
-4. shots: about ${targetShots} shots in beat order.
+4. shots: ${targetShots ? `about ${targetShots}` : "6 to 10"} shots in beat order, as many as the story needs: a new shot for each meaningful change of picture, not one per sentence.
 ${SHOT_FIELDS}
 
-Length and voice budget (an episode is about 60 seconds; this is a physical limit):
-- 140 to 170 spoken words in total, which means most shots carry an exchange of 2 or 3 lines. A storyboard with one short line per shot runs 25 seconds and fails.
-- Voice-over in at most ${narrationShots(direction)} shot(s). Everything else is dialogue, faces, action and overlay text.
+Timing (you are also the editor of the cut):
+- The episode runs 50 to 70 seconds; where in that range is your call (a dense chapter nearer 70, a quiet one nearer 50). Give each beat a targetSec so the beats add up to it.
+- Give each shot the length its content needs: a line of dialogue takes as long as it takes to say (about 2.5 words per second); a reaction close-up about 2 seconds; establishing a place about 3; the payoff moment can hold longer. Cut fast in the hook, let the payoff breathe. No padding: if a shot has nothing to show for 8 seconds, it should be shorter or split.
+- Most shots carry dialogue (an exchange of 2 or 3 short lines); voice-over in at most ${narrationShots(direction)} shot(s). Everything else is dialogue, faces, action and overlay text.
 
-Firm limits: about 60 seconds; only characters from the cast; mark invented beats.
+Firm limits: 50 to 70 seconds; only characters from the cast; mark invented beats.
 
 Cast (approved by the author):
 ${castList(p)}
@@ -94,7 +96,7 @@ Remember: dramatize through the characters, and this cut is for ${DIRECTION_LABE
 export function storyboardDigest(beats: Beat[], shots: Shot[]) {
   const b = beats.map((x) => `${x.id} ${x.fn} (intensity ${x.intensity}${x.invented ? ", invented" : ""}): ${x.purpose}`).join("\n");
   const s = shots
-    .map((x) => `${x.id} [${x.beatId}] ${x.shotSize ?? ""} ${x.camera} | ${x.visual}${x.overlay ? ` | ON SCREEN: ${x.overlay}` : ""}${x.narration ? ` | VO: ${x.narration}` : ""}${x.dialogue.map((d) => ` | ${d.speaker}: ${d.line}${d.source ? " (dramatized)" : ""}`).join("")}`)
+    .map((x) => `${x.id} [${x.beatId}] ${x.durationSec}s ${x.shotSize ?? ""} ${x.camera} | ${x.visual}${x.overlay ? ` | ON SCREEN: ${x.overlay}` : ""}${x.narration ? ` | VO: ${x.narration}` : ""}${x.dialogue.map((d) => ` | ${d.speaker}: ${d.line}${d.source ? " (dramatized)" : ""}`).join("")}`)
     .join("\n");
   return `Beats:\n${b}\nShots:\n${s}`;
 }

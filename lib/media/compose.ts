@@ -56,9 +56,10 @@ function kenBurns(i: number, frames: number) {
   return `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='${zoom}':x='${x}':y='${y}':d=1:s=${W}x${H}:fps=${FPS},format=yuv420p`;
 }
 
-/** Length of a shot in the final video: its voice track plus a short tail. */
+/** Length of a shot in the final video. */
 export function clipSeconds(shot: Shot) {
-  return Math.max(2.5, (shot.audioDurationSec ?? shot.durationSec) + 0.4);
+  // The writer's planned length, or the real voice track plus a short tail if that turned out longer.
+  return Math.max(2, shot.durationSec || 0, (shot.audioDurationSec ?? 0) + 0.4);
 }
 
 /** drawtext filters for shot overlays (system windows, countdowns). Text goes through files, so no escaping. */

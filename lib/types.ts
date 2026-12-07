@@ -125,6 +125,8 @@ export interface Shot {
   /** Do not use the previous shot as a reference (scene change). */
   sceneBreak: boolean;
   durationSec: number;
+  /** Why the writer gave this shot its length (pacing). */
+  durationReason?: string;
   /** Beat this shot belongs to. */
   beatId?: string;
   shotSize?: ShotSize;

@@ -10,7 +10,7 @@ import { loadProject, log, readProjectFile, resetProject, updateProject, writePr
 import type { Beat, Chapter, Character, GateId, ImageReview, Project, Shot, ShotTag } from "../types";
 import { computePlan } from "../workflow/plan";
 import { DEFAULT_DIRECTION, DIRECTION_LABELS, type Direction, narrationTarget } from "../adapt/brief";
-import { WORDS_PER_SEC, inSource, measuredFacts, norm, runChecks, shotSeconds } from "../adapt/checks";
+import { EPISODE_MAX, EPISODE_MIN, inSource, measuredFacts, norm, runChecks, speechSeconds } from "../adapt/checks";
 import { type GenrePreset, PRESETS, getPreset, guessPreset } from "../presets";
 import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, decisionCardPrompt, sheetPrompt, shotPrompt, storyboardDigest, storyboardPrompt } from "./prompts";
 
@@ -244,6 +244,7 @@ const StoryboardOut = z.object({
         overlay: z.string(),
         sceneBreak: z.boolean(),
         durationSec: z.number(),
+        durationReason: z.string(),
       }),
     )
     .min(3)
@@ -310,6 +311,7 @@ function mockStoryboard(p: Project, preset: GenrePreset, n: number) {
         overlay: payoff ? "[Breakthrough: 1 / 9]" : "",
         sceneBreak: i === Math.ceil(n / 2),
         durationSec: 6,
+        durationReason: "(mock) two-line exchange",
       };
     }),
   };
@@ -352,16 +354,16 @@ export async function chooseAlternative(input: { n: number; note?: string }) {
   if (!alt) throw new Error(`No alternative ${input.n} on the current decision card.`);
   await setDirection({ ...(alt.audience && { audience: alt.audience }), ...(alt.pace && { pace: alt.pace }), ...(alt.latitude && { latitude: alt.latitude }) });
   const note = [`Write the "${alt.label}" cut: ${alt.whatChanges}`, input.note].filter(Boolean).join(" ");
-  return writeStoryboard({ targetShots: p0.shots.length || undefined, note });
+  return writeStoryboard({ note });
 }
 
 /** One writing call: guidance + direction in, episode plan + beats + log + shots out, then measurements. */
-async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Direction, n: number, notes: string[], previous?: string) {
+async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Direction, n: number | undefined, notes: string[], previous?: string) {
   const out = await getProvider().json({
     task: previous ? "resize_storyboard" : "write_storyboard",
     prompt: storyboardPrompt(p0, preset, direction, n, notes, previous),
     schema: StoryboardOut,
-    mock: () => mockStoryboard(p0, preset, n),
+    mock: () => mockStoryboard(p0, preset, n ?? 9),
     // A stronger model can write the storyboard while the rest of the app stays on TEXT_MODEL.
     model: process.env.STORYBOARD_MODEL || undefined,
   });
@@ -386,9 +388,11 @@ async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Dire
       overlay: s.overlay.trim() || undefined,
       sceneBreak: i === 0 ? true : s.sceneBreak,
       durationSec: 0,
+      durationReason: s.durationReason || undefined,
     };
-    // Duration follows the words, not the model's guess.
-    shot.durationSec = Math.round(Math.min(10, Math.max(3, shotSeconds(shot))) * 10) / 10;
+    // The writer decides each shot's length; the only automatic change is making room for its lines,
+    // because a line cannot be cut off.
+    shot.durationSec = Math.round(Math.max(Math.min(10, Math.max(2, s.durationSec)), speechSeconds(shot)) * 10) / 10;
     return shot;
   });
   const { checks, estSec } = runChecks(beats, shots, preset, p0.chapter!.text, narrationTarget(direction));
@@ -400,18 +404,20 @@ export async function writeStoryboard(input: { targetShots?: number; note?: stri
   if (!p0.chapter || p0.characters.length === 0) throw new Error("Need a chapter and characters first.");
   const preset = getPreset(p0.presetId) ?? guessPreset(p0.chapter.text);
   const direction: Direction = { ...DEFAULT_DIRECTION, ...p0.direction };
-  const n = Math.min(12, Math.max(4, input.targetShots ?? 8));
+  // No fixed shot count: the writer uses 6 to 10 as the content needs, unless the editor asks for a number.
+  const n = input.targetShots ? Math.min(12, Math.max(4, input.targetShots)) : undefined;
   const base = input.note ? [`From the human editor: ${input.note}`] : [];
 
   // 1. The writer drafts with the short-drama guidance and the editor's direction.
   let draft = await draftStoryboard(p0, preset, direction, n, base);
-  // Length is a physical limit: one resize if the draft is outside 45 to 75 s. Content stays.
+  // The episode should land in 50 to 70 s. If it does not, the writer re-times it once (code never pads or cuts).
   let resized = false;
-  if (draft.estSec < 45 || draft.estSec > 75) {
-    const words = Math.round(draft.estSec * WORDS_PER_SEC);
-    const fix = `Your draft runs about ${Math.round(draft.estSec)} s (${words} spoken words). Resize it to 55 to 65 s (140 to 170 spoken words) by ${draft.estSec < 45 ? "turning more of the chapter's narration into exchanges between the characters (2 or 3 lines per shot)" : "trimming lines and merging shots"}. Keep the same hook, beats, direction and ending.`;
+  if (draft.estSec < EPISODE_MIN || draft.estSec > EPISODE_MAX) {
+    const longest = [...draft.shots].sort((a, b) => b.durationSec - a.durationSec).slice(0, 2).map((x) => `${x.id} ${x.durationSec}s`).join(", ");
+    const fix = `Your cut runs ${Math.round(draft.estSec)} s; the range is ${EPISODE_MIN} to ${EPISODE_MAX} s. ${draft.estSec < EPISODE_MIN ? "Give the story more room: dramatize more of the chapter into exchanges, add a reaction or a beat the story needs, or let the payoff breathe." : `Tighten: trim lines, merge or drop shots that repeat (longest now: ${longest}).`} Keep the same hook, direction and ending.`;
     const second = await draftStoryboard(p0, preset, direction, n, [...base, fix], storyboardDigest(draft.beats, draft.shots));
-    if (Math.abs(second.estSec - 60) < Math.abs(draft.estSec - 60)) draft = second;
+    const miss = (x: number) => (x < EPISODE_MIN ? EPISODE_MIN - x : x > EPISODE_MAX ? x - EPISODE_MAX : 0);
+    if (miss(second.estSec) < miss(draft.estSec)) draft = second;
     resized = true;
   }
   // 2. The editor agent briefs the human: a decision card with risks, changes to the book and other cuts.
@@ -452,7 +458,7 @@ export async function writeStoryboard(input: { targetShots?: number; note?: stri
     p.gates.cost = { approved: false };
     p.cost = undefined;
     p.video = undefined;
-    log(p, `Storyboard written (${DIRECTION_LABELS.audience[direction.audience]}, reference: ${preset.name}): ${card.episodes.length} episode(s) planned, ${p.shots.length} shots for episode 1, about ${Math.round(draft.estSec)} s; ${resized ? "resized once for length; " : ""}decision card ready (${card.alternatives.length} other cut(s) offered).`);
+    log(p, `Storyboard written (${DIRECTION_LABELS.audience[direction.audience]}, reference: ${preset.name}): ${card.episodes.length} episode(s) planned, ${p.shots.length} shots for episode 1, about ${Math.round(draft.estSec)} s; ${resized ? "re-timed once to land in range; " : ""}decision card ready (${card.alternatives.length} other cut(s) offered).`);
   });
   return {
     direction,

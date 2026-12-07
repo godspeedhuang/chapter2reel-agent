@@ -85,7 +85,7 @@ const tools = [
   defineTool({
     name: "write_storyboard",
     description:
-      "Write episode 1 as a storyboard (default 8 shots) for a vertical short-drama platform: a writer drafts with short-drama guidance and the current direction, then a story editor turns the draft into a decision card for the human (logline, opening, payoff, ending, viewer risks, changes to the book, 2 or 3 other cuts). Also returns the episode plan for the chapter. Pass note to steer it, e.g. 'open on the duel'.",
+      "Write episode 1 as a storyboard for a vertical short-drama platform (6 to 10 shots and 50 to 70 seconds, as the content needs; targetShots only if the editor asks for a number): a writer drafts with short-drama guidance and the current direction, then a story editor turns the draft into a decision card for the human (logline, opening, payoff, ending, viewer risks, changes to the book, 2 or 3 other cuts). Also returns the episode plan for the chapter. Pass note to steer it, e.g. 'open on the duel'.",
     parameters: z.object({ targetShots: z.number().int().min(4).max(12).optional(), note: z.string().optional() }),
     execute: safe((a) => t.writeStoryboard(a)),
   }),
