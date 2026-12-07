@@ -10,7 +10,7 @@ import { loadProject, log, readProjectFile, resetProject, updateProject, writePr
 import type { Beat, Chapter, Character, GateId, ImageReview, Project, Shot, ShotTag } from "../types";
 import { computePlan } from "../workflow/plan";
 import { DEFAULT_DIRECTION, DIRECTION_LABELS, type Direction, narrationTarget } from "../adapt/brief";
-import { WORDS_PER_SEC, measuredFacts, runChecks, shotSeconds } from "../adapt/checks";
+import { WORDS_PER_SEC, inSource, measuredFacts, norm, runChecks, shotSeconds } from "../adapt/checks";
 import { type GenrePreset, PRESETS, getPreset, guessPreset } from "../presets";
 import { SHEET_RUBRIC, SHOT_RUBRIC, charactersPrompt, decisionCardPrompt, sheetPrompt, shotPrompt, storyboardDigest, storyboardPrompt } from "./prompts";
 
@@ -367,6 +367,7 @@ async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Dire
   });
   const beats: Beat[] = out.beats.map((b, i) => ({ ...b, id: `B${i + 1}`, intensity: Math.min(10, Math.max(0, Math.round(b.intensity))) }));
   const beatIds = new Set(beats.map((b) => b.id));
+  const chapterNorm = norm(p0.chapter!.text);
   const known = new Map(p0.characters.map((c) => [c.id, new Set(c.states.map((s) => s.id))]));
   const valid = (ref: string) => {
     const [id, st] = ref.split(":");
@@ -378,7 +379,10 @@ async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Dire
       id: `S${String(i + 1).padStart(2, "0")}`,
       beatId: beatIds.has(s.beatId) ? s.beatId : undefined,
       characters: s.characters.filter(valid),
-      dialogue: s.dialogue.filter((d) => known.has(d.speaker)).map((d) => ({ speaker: d.speaker, line: d.line, ...(d.source.trim() && { source: d.source.trim() }) })),
+      // A line the chapter already has is verbatim, not dramatized, whatever the model put in source.
+      dialogue: s.dialogue
+        .filter((d) => known.has(d.speaker))
+        .map((d) => ({ speaker: d.speaker, line: d.line, ...(d.source.trim() && !inSource(d.line, chapterNorm) && { source: d.source.trim() }) })),
       overlay: s.overlay.trim() || undefined,
       sceneBreak: i === 0 ? true : s.sceneBreak,
       durationSec: 0,
