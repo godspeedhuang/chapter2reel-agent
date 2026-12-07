@@ -1,8 +1,10 @@
-// Round 2: every shot of the current project through ONE video model (default Omni 1.2 Flash), in order,
-// with continuity: the first frame is the storyboard image, or the last frame of the previous clip when the shot
-// has none; the prompt names the previous and next shot. Clips are then concatenated into one video.
-// Each request is sent once (no retries); a pre-flight guard refuses if the planned total exceeds MAX_USD.
-// MODEL=gemini-omni-1.2-flash MAX_USD=10 pnpm tsx --env-file-if-exists=.env.local scripts/video-sequence.ts
+// Generate shots of the current project through ONE video model (default Omni 1.2 Flash), in order, then concat.
+// Continuity comes from references, not chaining: each request gets the storyboard image as the first frame plus the
+// character sheets of everyone on screen, and a prompt with fixed character looks, who is on and off screen, the
+// previous and next shot, and "one continuous shot". Clip length follows the lines (Omni 1.2 accepts 3-15 s).
+// Each request is sent once (one retry only on 429, after 60 s); a pre-flight guard refuses if the plan exceeds CAP.
+// DRY=1 prints shots, durations, prompts and cost without calling anything.
+// SHOTS=S03,S04,S06 OVERRIDES=path/to/overrides.json CAP=5 pnpm tsx --env-file-if-exists=.env.local scripts/video-sequence.ts
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -14,65 +16,106 @@ const BUCKET = process.env.GCS_BUCKET || "the-ai-edge-final-project-chapter2reel
 const DATA = path.resolve(process.env.DATA_DIR || "data", "projects", "current");
 const MODEL = process.env.MODEL || "gemini-omni-1.2-flash";
 const USD_PER_SEC = Number(process.env.USD_PER_SEC || 0.15); // round-1 estimate for Omni 1.2; check the real bill
-const MAX_USD = Number(process.env.MAX_USD || 10);
-const SECONDS = 8;
+const CAP = Number(process.env.CAP || 5);
+const DRY = !!process.env.DRY;
+// "refs": storyboard + sheets in one request, roles stated in the prompt (no task field, as the Omni docs advise).
+// "first": image_to_video with the storyboard only. REF_MODE=auto tries refs and falls back to first on a 400.
+let refMode = (process.env.REF_MODE || "auto") as "auto" | "refs" | "first";
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-");
 const OUT = path.resolve("data/video-sequence", STAMP);
 const BASE = `https://aiplatform.googleapis.com/v1beta1/projects/${PROJECT}/locations/global/interactions`;
 
-type Shot = { id: string; visual: string; camera: string; narration: string; image?: string | null;
-  characters: string[]; dialogue: { speaker: string; line: string }[] };
-type Character = { id: string; name: string; description?: string };
+type Line = { speaker: string; line: string };
+type Shot = { id: string; scene?: string; visual: string; camera: string; narration: string; image?: string | null;
+  characters: string[]; dialogue: Line[]; durationSec?: number };
+type Character = { id: string; name: string; states: { id: string; sheet?: string }[] };
 type Interaction = { id?: string; status?: string; usage?: unknown; steps?: { content?: { type: string; data?: string }[] }[] };
+type Img = { file: string; role: string };
+
+// Fixed looks taken from the character sheets, repeated in every prompt so the model cannot drift.
+const LOOKS: Record<string, string> = {
+  "ling-qi": "Ling Qi: young woman, long messy BLACK hair (never blue) with a hairpin, black rectangular GLASSES always on, blue eyes",
+  "ling-qi:ragged-outfit": "wearing a torn brown ragged shirt and trousers, worn leather satchel",
+  "ling-qi:default": "wearing a gray layered disciple robe with a dark gray sash, worn leather satchel across the body",
+  "dong-fu": "Dong Fu (the carriage driver): DARK NAVY-BLUE long robe, black fingerless gloves, wide straw hat hung with paper talisman strips that hide his face; deep male voice",
+};
+const NARRATOR = "Narrator: Ling Qi's inner voice, a calm young woman, the same voice in every shot";
 
 const token = async () => (await run("gcloud", ["auth", "application-default", "print-access-token"])).stdout.trim();
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
 
-function buildPrompt(shots: Shot[], i: number, chars: Character[], fromStoryboard: boolean) {
+// Speech at ~3.2 words/s (measured on round-1 clips), 0.3 s between lines, 1 s of lead-in action; Omni 1.2 takes 3-15 s.
+export function durationFor(s: Shot) {
+  const lines = [...s.dialogue.map((d) => d.line), s.narration].filter(Boolean);
+  const speech = lines.reduce((a, l) => a + words(l) / 3.2, 0) + 0.3 * lines.length;
+  return Math.min(15, Math.max(4, Math.ceil(speech + 1 + 0.5)));
+}
+
+function looksFor(ref: string) {
+  const [cid, sid = "default"] = ref.split(":");
+  return [LOOKS[cid], LOOKS[`${cid}:${sid}`]].filter(Boolean).join(", ");
+}
+
+export function buildPrompt(shots: Shot[], i: number, chars: Character[], imgs: Img[]) {
   const s = shots[i];
   const name = (id: string) => chars.find((c) => c.id === id.split(":")[0])?.name ?? id;
-  const lines = s.dialogue.map((d) => `${name(d.speaker)} says: "${d.line}"`).join("\n");
-  const prev = shots[i - 1], next = shots[i + 1];
+  const on = s.characters.map((c) => c.split(":")[0]);
+  const off = [...new Set(s.dialogue.map((d) => d.speaker).filter((sp) => !on.includes(sp)))];
+  const lines = s.dialogue.map((d) => on.includes(d.speaker)
+    ? `${name(d.speaker)} (on screen, lips move) says: "${d.line}"`
+    : `${name(d.speaker)} (OFF SCREEN, voice only, not visible) says: "${d.line}" While he speaks, ${on.map(name).join(" and ")} keeps the mouth CLOSED and just listens.`).join("\n");
+  const prev = shots.find((x) => x.id === `S${String(Number(s.id.slice(1)) - 1).padStart(2, "0")}`);
+  const next = shots.find((x) => x.id === `S${String(Number(s.id.slice(1)) + 1).padStart(2, "0")}`);
   return [
-    `Anime-style animated shot ${i + 1} of ${shots.length} in one continuous scene, vertical 9:16.`,
-    fromStoryboard
-      ? "Start exactly from the provided first frame and keep every character's face, hair and outfit as drawn."
-      : "The provided image is the last frame of the previous shot: continue directly from it with the same characters, outfits, lighting and location, then move into this shot.",
-    "Keep characters, outfits, lighting, time of day and location consistent with the rest of the scene.",
+    `Anime-style animated shot ${s.id}, vertical 9:16, part of one continuous scene.`,
+    imgs.map((m, k) => `Image ${k + 1}: ${m.role}.`).join(" "),
+    "ONE continuous shot with no cuts, no scene changes and no new locations inside the clip.",
+    `On screen: ${on.map(name).join(", ") || "nobody"}.${off.length ? ` Off screen (never shown): ${off.map(name).join(", ")}.` : ""}`,
+    `Character looks, never change them:\n${[...s.characters.map(looksFor), ...off.map((o) => LOOKS[o]).filter(Boolean)].map((l) => `- ${l}`).join("\n")}`,
     prev && `Previous shot (already happened): ${prev.visual}`,
     `This shot: ${s.visual}`,
     `Camera: ${s.camera}.`,
-    lines && `Dialogue, spoken aloud with matching lip movement, in this order:\n${lines}`,
-    s.narration && `Narrator voice-over (Ling Qi's inner voice, calm young woman, same voice in every shot): "${s.narration}"`,
-    next && `Next shot (do not show it yet): ${next.visual}`,
-    "Natural ambient sound for the scene. No on-screen text, no subtitles, no music.",
+    lines && `Dialogue, in this order:\n${lines}`,
+    s.narration && `${NARRATOR}. Voice-over only, nobody's lips move for it: "${s.narration}"`,
+    next && `Next shot (do not show it): ${next.visual}`,
+    "Natural ambient sound. No on-screen text, no subtitles, no music.",
   ].filter(Boolean).join("\n");
 }
 
 async function upload(file: string, name: string) {
+  const mime = file.endsWith(".png") ? "image/png" : "image/jpeg";
   const r = await fetch(`https://storage.googleapis.com/upload/storage/v1/b/${BUCKET}/o?uploadType=media&name=${encodeURIComponent(name)}`, {
-    method: "POST", headers: { Authorization: `Bearer ${await token()}`, "Content-Type": "image/jpeg" }, body: readFileSync(file),
+    method: "POST", headers: { Authorization: `Bearer ${await token()}`, "Content-Type": mime }, body: readFileSync(file),
   });
   if (!r.ok) throw new Error(`GCS upload ${r.status}: ${await r.text()}`);
-  return `gs://${BUCKET}/${name}`;
+  return { uri: `gs://${BUCKET}/${name}`, mime };
 }
 
-async function omni(prompt: string, imageUri: string) {
-  const headers = { Authorization: `Bearer ${await token()}`, "x-goog-user-project": PROJECT, "Content-Type": "application/json" };
-  const r = await fetch(BASE, { method: "POST", headers, body: JSON.stringify({
+class Fatal extends Error {}
+
+async function omni(prompt: string, images: { uri: string; mime: string }[], seconds: number, mode: "refs" | "first") {
+  const headers = async () => ({ Authorization: `Bearer ${await token()}`, "x-goog-user-project": PROJECT, "Content-Type": "application/json" });
+  const body = JSON.stringify({
     model: MODEL, background: true,
-    input: [{ type: "text", text: prompt }, { type: "image", uri: imageUri, mime_type: "image/jpeg" }],
-    response_format: [{ type: "video", aspect_ratio: "9:16", duration: `${SECONDS}s`, resolution: "720p", delivery: "inline" }],
-    generation_config: { video_config: { task: "image_to_video" } },
-  }) });
+    input: [{ type: "text", text: prompt }, ...(mode === "first" ? images.slice(0, 1) : images).map((m) => ({ type: "image", uri: m.uri, mime_type: m.mime }))],
+    response_format: [{ type: "video", aspect_ratio: "9:16", duration: `${seconds}s`, resolution: "720p", delivery: "inline" }],
+    ...(mode === "first" ? { generation_config: { video_config: { task: "image_to_video" } } } : {}),
+  });
+  let r = await fetch(BASE, { method: "POST", headers: await headers(), body });
+  if (r.status === 429) { console.log("429, waiting 60 s once"); await new Promise((res) => setTimeout(res, 60_000)); r = await fetch(BASE, { method: "POST", headers: await headers(), body }); }
   let j = (await r.json()) as Interaction;
-  if (!r.ok) throw new Error(`${r.status} ${JSON.stringify(j).slice(0, 600)}`);
+  if (!r.ok) {
+    const msg = `${r.status} ${JSON.stringify(j).slice(0, 600)}`;
+    if (r.status === 429 || r.status === 403 || /billing|quota/i.test(msg)) throw new Fatal(msg);
+    throw Object.assign(new Error(msg), { status: r.status });
+  }
   const t0 = Date.now();
   // Poll the same interaction; never resubmit.
   while (j.status !== "completed") {
     if (j.status === "failed" || j.status === "cancelled") throw new Error(`${j.status} ${JSON.stringify(j).slice(0, 600)}`);
     if (Date.now() - t0 > 15 * 60_000) throw new Error(`timed out (interaction ${j.id} left running)`);
     await new Promise((res) => setTimeout(res, 10_000));
-    j = (await (await fetch(`${BASE}/${j.id}`, { headers: { ...headers, Authorization: `Bearer ${await token()}` } })).json()) as Interaction;
+    j = (await (await fetch(`${BASE}/${j.id}`, { headers: await headers() })).json()) as Interaction;
   }
   const v = j.steps?.flatMap((s) => s.content ?? []).find((c) => c.type === "video" && c.data);
   if (!v?.data) throw new Error(`no inline video: ${JSON.stringify(j).slice(0, 600)}`);
@@ -81,46 +124,67 @@ async function omni(prompt: string, imageUri: string) {
 
 async function main() {
   const p = JSON.parse(readFileSync(path.join(DATA, "project.json"), "utf8")) as { shots: Shot[]; characters: Character[] };
-  const shots = process.env.SHOTS ? p.shots.filter((s) => process.env.SHOTS!.split(",").includes(s.id)) : p.shots;
-  const planned = shots.length * SECONDS * USD_PER_SEC;
-  console.log(`${MODEL}; shots ${shots.map((s) => s.id).join(",")}; planned ~$${planned.toFixed(2)} (cap $${MAX_USD})`);
-  if (planned > MAX_USD) throw new Error(`Planned $${planned.toFixed(2)} exceeds MAX_USD=${MAX_USD}; refusing`);
+  // Overrides (e.g. a regenerated storyboard image or corrected visual text) live outside project.json.
+  const ov = process.env.OVERRIDES ? JSON.parse(readFileSync(process.env.OVERRIDES, "utf8")) as Record<string, Partial<Shot>> : {};
+  const all = p.shots.map((s) => ({ ...s, ...ov[s.id] }));
+  const shots = process.env.SHOTS ? all.filter((s) => process.env.SHOTS!.split(",").includes(s.id)) : all;
+  const secs = Object.fromEntries(shots.map((s) => [s.id, durationFor(s)]));
+  const planned = shots.reduce((a, s) => a + secs[s.id] * USD_PER_SEC, 0);
+  const sheet = (ref: string) => {
+    const [cid, sid = "default"] = ref.split(":");
+    const c = p.characters.find((c) => c.id === cid);
+    const st = c?.states.find((x) => x.id === sid) ?? c?.states.find((x) => x.id === "default");
+    return st?.sheet && { file: path.join(DATA, st.sheet), role: `character reference sheet for ${c!.name} (front, side, back), for looks only, not a frame` };
+  };
+  const plan = shots.map((s, i) => {
+    const imgs: Img[] = [
+      ...(s.image ? [{ file: path.isAbsolute(s.image) ? s.image : path.join(DATA, s.image), role: "the FIRST FRAME of the video; start exactly from it" }] : []),
+      ...s.characters.map(sheet).filter((x): x is Img => !!x),
+    ];
+    return { s, imgs, prompt: buildPrompt(all, all.indexOf(s), p.characters, imgs) };
+  });
+
+  console.log(`${MODEL}; shots ${shots.map((s) => `${s.id}=${secs[s.id]}s`).join(", ")}; planned ~$${planned.toFixed(2)} (cap $${CAP})`);
+  if (DRY) { for (const x of plan) console.log(`\n== ${x.s.id} (${secs[x.s.id]}s) images: ${x.imgs.map((m) => path.basename(m.file)).join(", ")}\n${x.prompt}`); return; }
+  if (planned > CAP) throw new Error(`Planned $${planned.toFixed(2)} exceeds CAP=${CAP}; refusing`);
   mkdirSync(OUT, { recursive: true });
 
   const rows: Record<string, unknown>[] = [];
-  let lastFrame: string | undefined;
-  for (let i = 0; i < shots.length; i++) {
-    const s = shots[i];
-    const fromStoryboard = !!s.image;
-    let first = s.image ? path.join(DATA, s.image) : lastFrame;
-    if (!first) { rows.push({ shot: s.id, ok: false, msg: "no storyboard image and no previous clip" }); continue; }
-    if (first.endsWith(".png")) { const j = path.join(OUT, `${s.id}-first.jpg`); await run("ffmpeg", ["-y", "-i", first, j]); first = j; }
-    const prompt = buildPrompt(shots, i, p.characters, fromStoryboard);
+  for (const { s, imgs, prompt } of plan) {
     const t0 = Date.now();
     try {
-      const uri = await upload(first, `video-sequence/${STAMP}/${s.id}.jpg`);
-      const { bytes, usage } = await omni(prompt, uri);
+      if (!imgs.length) throw new Error("no storyboard image and no character sheet");
+      const up = await Promise.all(imgs.map((m, k) => upload(m.file, `video-sequence/${STAMP}/${s.id}-${k}${path.extname(m.file)}`)));
+      let mode: "refs" | "first" = refMode === "first" ? "first" : "refs";
+      let res;
+      try { res = await omni(prompt, up, secs[s.id], mode); }
+      catch (e) {
+        // A 400 on the combined request costs nothing; fall back once to first-frame-only and keep that mode.
+        if (refMode !== "auto" || (e as { status?: number }).status !== 400) throw e;
+        console.log(`refs mode refused (${String((e as Error).message).slice(0, 160)}); using first-frame only`);
+        refMode = "first"; mode = "first";
+        res = await omni(prompt, up, secs[s.id], mode);
+      }
+      if (refMode === "auto") refMode = mode;
       const file = path.join(OUT, `${s.id}.mp4`);
-      writeFileSync(file, bytes);
-      lastFrame = path.join(OUT, `${s.id}-last.jpg`);
-      await run("ffmpeg", ["-y", "-sseof", "-0.1", "-i", file, "-frames:v", "1", "-q:v", "2", lastFrame]);
-      rows.push({ shot: s.id, ok: true, s: Math.round((Date.now() - t0) / 1000), usdEst: SECONDS * USD_PER_SEC, firstFrame: fromStoryboard ? "storyboard" : "previous clip", file, prompt, usage });
+      writeFileSync(file, res.bytes);
+      rows.push({ shot: s.id, ok: true, s: Math.round((Date.now() - t0) / 1000), seconds: secs[s.id], usdEst: secs[s.id] * USD_PER_SEC, mode, images: imgs.map((m) => path.basename(m.file)), file, prompt, usage: res.usage });
     } catch (e) {
-      lastFrame = undefined;
       rows.push({ shot: s.id, ok: false, s: Math.round((Date.now() - t0) / 1000), msg: String((e as Error).message ?? e).slice(0, 600), prompt });
+      if (e instanceof Fatal) { console.log("billing/quota error; stopping"); break; }
     }
     console.log(JSON.stringify({ ...rows.at(-1), prompt: undefined, usage: undefined, file: undefined }));
     writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ model: MODEL, rows }, null, 2));
   }
 
   const ok = rows.filter((r) => r.ok).map((r) => r.file as string);
-  if (ok.length) {
-    const n = ok.length;
+  if (ok.length > 1) {
     await run("ffmpeg", ["-y", ...ok.flatMap((f) => ["-i", f]), "-filter_complex",
-      `${ok.map((_, i) => `[${i}:v][${i}:a]`).join("")}concat=n=${n}:v=1:a=1[v][a]`, "-map", "[v]", "-map", "[a]",
+      `${ok.map((_, i) => `[${i}:v][${i}:a]`).join("")}concat=n=${ok.length}:v=1:a=1[v][a]`, "-map", "[v]", "-map", "[a]",
       "-c:v", "libx264", "-crf", "18", "-c:a", "aac", path.join(OUT, "sequence.mp4")]);
   }
-  console.log(`ok ${ok.length}/${shots.length}; estimated spend $${(ok.length * SECONDS * USD_PER_SEC).toFixed(2)}; out: ${OUT}`);
+  const spent = rows.reduce((a, r) => a + (r.ok ? (r.usdEst as number) : 0), 0);
+  console.log(`ok ${ok.length}/${shots.length}; estimated spend $${spent.toFixed(2)}; out: ${OUT}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
