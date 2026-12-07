@@ -319,7 +319,9 @@ function StoryboardView({ p }: { p: Project }) {
             <Score score={s.review?.score} attempts={s.attempts} />
           </div>
           <Selectable sel={{ kind: "shot", id: s.id, label: s.id }} className="mb-2">
-            {s.image ? (
+            {s.clip ? (
+              <video src={media(s.clip, p.updatedAt)} poster={s.image && media(s.image)} controls playsInline preload="none" className="aspect-[9/16] w-full rounded object-cover" />
+            ) : s.image ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={media(s.image)} alt={s.id} className="aspect-[9/16] w-full rounded object-cover" />
             ) : (
@@ -339,6 +341,7 @@ function StoryboardView({ p }: { p: Project }) {
               <b>{names.get(d.speaker) ?? d.speaker}:</b> {d.line}
             </p>
           ))}
+          {s.clipError && <p className="mt-1 text-xs text-amber-300">Ken Burns instead of video: {s.clipError}</p>}
           {s.audio && <audio className="mt-2 w-full" controls src={media(s.audio, p.updatedAt)} />}
         </div>
       ))}

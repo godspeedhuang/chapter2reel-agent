@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfigureSuggestions, useHumanInTheLoop } from "@copilotkit/react-core/v2";
+import { EPISODE_VIDEO_CAP_USD } from "@/lib/media/timing";
 import { useState } from "react";
 import { z } from "zod";
 import { refreshProject, useProject } from "./useProject";
@@ -71,7 +72,10 @@ function ApprovalCard(props: {
       : gate === "storyboard"
         ? `${p?.shots.length ?? 0} shots, about ${Math.round(p?.shots.reduce((n, s) => n + s.durationSec, 0) ?? 0)} s`
         : p?.cost
-          ? `about $${p.cost.usd.toFixed(2)} (max $${p.cost.maxUsd.toFixed(2)}), ${p.cost.images} images, ${p.cost.ttsCharacters} TTS chars`
+          ? `about $${p.cost.usd.toFixed(2)} (max $${p.cost.maxUsd.toFixed(2)}), ${p.cost.images} images, ${p.cost.ttsCharacters} TTS chars, ` +
+            (p.cost.videoSec
+              ? `${p.cost.videoSec} s of video. Video stops at $${EPISODE_VIDEO_CAP_USD} per episode; any shot past that uses Ken Burns.`
+              : "Ken Burns (no video clips).")
           : undefined;
 
   const done = props.status === "complete";
