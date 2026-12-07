@@ -16,7 +16,9 @@
 # counterpart (GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel)
 # is also a fixed 2/min system limit for every model except gemini-experimental
 # (console, 2026-12-07), so moving to us-central1 does not help either.
-# What is set here: Veo video blocked at 0/min (the app never uses it).
+# What is set here: Veo video back at the 5/min default (it was blocked at 0;
+# reopened 2026-12-07 to test video models for the render step). Cloud Quotas
+# preferences cannot be deleted, so the entries stay and hold the default.
 # ---------------------------------------------------------------------------
 resource "google_cloud_quotas_quota_preference" "vertex_caps" {
   for_each = { for c in var.vertex_quota_caps : c.name => c }

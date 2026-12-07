@@ -15,7 +15,7 @@ Status on 2026-12-03: applied. Cloud Run runs image `agent:83a043b` behind IAP
 with the custom OAuth client `chapter2reel-iap` (step 5), and Gmail sign-in
 works. The consent screen is in Testing, so viewers must also be test users.
 The kill switch is live (`kill_switch_dry_run = false`). Vertex quota caps:
-Veo blocked at 0/min (step 6; images are fixed by Google at 2/min, text has no
+Veo at its 5/min default, reopened 2026-12-07 for video tests (step 6; images are fixed by Google at 2/min, text has no
 per-project quota).
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
@@ -51,7 +51,7 @@ flowchart LR
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
       MEDIA["Image + TTS<br/>global"]
-      QUOTA["Quota overrides<br/>Veo blocked at 0/min"]
+      QUOTA["Quota overrides<br/>Veo 5/min (default)"]
     end
     subgraph GUARDS["Cost guards"]
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
@@ -101,7 +101,7 @@ data arrives hours late. So there are three layers:
 
 1. **Instant brake: Vertex quotas** (`quotas.tf`). They act immediately (over
    the limit, calls get a 429 error), but only where a model has a
-   per-project quota: here that blocks Veo and leaves TTS at 10/min. Images
+   per-project quota: here Veo is held at its 5/min default and TTS at 10/min. Images
    are held at 2/min per model by a quota Google fixes; the text model has
    none (step 6).
 2. **Kill switch: budget + function** (`budget.tf`). A $200 budget publishes
@@ -368,10 +368,10 @@ billing data lags by hours). What the project allows, checked 2026-12-03
 | `gemini-3.1-flash-lite-image` (images) | 2 requests/min per base model (`GenContentImageGenRequestsPerMinutePerProjectPerBaseModelGlobal`), **fixed by Google** | nothing possible: a raise returns 400 `is_fixed` |
 | `gemini-2.5-flash-image` in `us-central1` | 2 requests/min (`GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel`), also a fixed system limit (console shows Adjustable: No) | nothing possible |
 | `gemini-2.5-flash-preview-tts` (voice) | 10 requests/min by default | left at 10 |
-| Veo 3.1, fast, lite (`us-central1`) | 50 requests/min by default | **0**: the app never uses video |
+| Veo 3.1, fast, lite (`us-central1`) | 5 requests/min by default (checked 2026-12-07) | **5** (`increase = true`): was 0, reopened for video tests |
 
 So for text the limits are the app's cost gate, `max_instances = 1` and the
-kill switch. The Veo block is in `vertex_quota_caps` in `terraform.tfvars`
+kill switch. The Veo entries are in `vertex_quota_caps` in `terraform.tfvars`
 (the variable is named "caps", but an entry with `increase = true` asks for
 more; that also needs `quota_contact_email`). Apply
 with `terraform plan -out tfplan && terraform apply tfplan`, then check under
