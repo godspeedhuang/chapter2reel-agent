@@ -11,8 +11,11 @@
 # Corrected 2026-12-07 (burst test, scripts/image-burst.ts): image generation
 # IS capped per project, by GenContentImageGenRequestsPerMinutePerProjectPerBaseModelGlobal,
 # default 2 requests/min per base model; 30 parallel calls got 3 images and 27 x 429.
-# What is set here: Veo video blocked at 0/min (the app never uses it), and the
-# image model raised to 60/min (a request Google reviews; it may grant less).
+# That global quota is fixed by Google (isFixed): a raise to 60 returned 400
+# "is_fixed" on 2026-12-07, so it cannot be changed here. The regional
+# counterpart (GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel,
+# also 2/min) is raisable, but only gemini-2.5-flash-image is served regionally.
+# What is set here: Veo video blocked at 0/min (the app never uses it).
 # ---------------------------------------------------------------------------
 resource "google_cloud_quotas_quota_preference" "vertex_caps" {
   for_each = { for c in var.vertex_quota_caps : c.name => c }

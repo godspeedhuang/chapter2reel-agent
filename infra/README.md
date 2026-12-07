@@ -15,8 +15,8 @@ Status on 2026-12-03: applied. Cloud Run runs image `agent:83a043b` behind IAP
 with the custom OAuth client `chapter2reel-iap` (step 5), and Gmail sign-in
 works. The consent screen is in Testing, so viewers must also be test users.
 The kill switch is live (`kill_switch_dry_run = false`). Vertex quota caps:
-Veo blocked at 0/min; image model raise to 60/min requested (step 6; the text
-model cannot be capped).
+Veo blocked at 0/min (step 6; images are fixed by Google at 2/min, text has no
+per-project quota).
 Dashed boxes are things Terraform does not create (the Mac, the repo, the
 Vertex models, the billing link); dotted arrows are optional or only active
 once configured (`secret_env`, `vertex_quota_caps`). Cloud Run is created only
@@ -51,7 +51,7 @@ flowchart LR
     subgraph AI["Vertex AI (external models)"]
       TEXT["Gemini text<br/>global"]
       MEDIA["Image + TTS<br/>global"]
-      QUOTA["Quota overrides<br/>Veo blocked at 0/min<br/>images raised to 60/min"]
+      QUOTA["Quota overrides<br/>Veo blocked at 0/min"]
     end
     subgraph GUARDS["Cost guards"]
       TOPIC["Pub/Sub topic<br/>budget-kill-switch"]
@@ -101,10 +101,9 @@ data arrives hours late. So there are three layers:
 
 1. **Instant brake: Vertex quotas** (`quotas.tf`). They act immediately (over
    the limit, calls get a 429 error), but only where a model has a
-   per-project quota: here that blocks Veo, leaves TTS at 10/min and sets
-   images to 60/min (raised from 2). The text model has none (step 6). Worst
-   case at 60 images/min: 60 x ~$0.034 = ~$2/min, ~$122/hour if something ran
-   nonstop, so the kill switch is what bounds a runaway image loop.
+   per-project quota: here that blocks Veo and leaves TTS at 10/min. Images
+   are held at 2/min per model by a quota Google fixes; the text model has
+   none (step 6).
 2. **Kill switch: budget + function** (`budget.tf`). A $200 budget publishes
    every cost update to Pub/Sub. A small Cloud Function reads them, and once
    cost reaches **$150** it **detaches the billing account from the project**,
@@ -366,20 +365,21 @@ billing data lags by hours). What the project allows, checked 2026-12-03
 | Model (all `global`) | Per-project quota | Set here |
 | --- | --- | --- |
 | `gemini-3.5-flash-lite` (text, agent) | none (Dynamic Shared Quota) | nothing possible |
-| `gemini-3.1-flash-lite-image` (images) | 2 requests/min per base model by default (`GenContentImageGenRequestsPerMinutePerProjectPerBaseModelGlobal`) | **60 requested** (`increase = true`): 2/min stalls storyboards |
+| `gemini-3.1-flash-lite-image` (images) | 2 requests/min per base model (`GenContentImageGenRequestsPerMinutePerProjectPerBaseModelGlobal`), **fixed by Google** | nothing possible: a raise returns 400 `is_fixed` |
+| `gemini-2.5-flash-image` in `us-central1` (alternative) | 2 requests/min (`GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel`), raisable | not used; would need `MEDIA_LOCATION=us-central1` |
 | `gemini-2.5-flash-preview-tts` (voice) | 10 requests/min by default | left at 10 |
 | Veo 3.1, fast, lite (`us-central1`) | 50 requests/min by default | **0**: the app never uses video |
 
 So for text the limits are the app's cost gate, `max_instances = 1` and the
-kill switch. The Veo block and the image raise are in `vertex_quota_caps` in
-`terraform.tfvars` (the variable is named "caps" but entries with
-`increase = true` ask for more; those also need `quota_contact_email`). Apply
+kill switch. The Veo block is in `vertex_quota_caps` in `terraform.tfvars`
+(the variable is named "caps", but an entry with `increase = true` asks for
+more; that also needs `quota_contact_email`). Apply
 with `terraform plan -out tfplan && terraform apply tfplan`, then check under
 *IAM & Admin > Quotas*. Lowering a quota may take a few minutes to show. An
 increase is a request: Google may grant less or take hours. Check it with
 
 ```bash
-gcloud beta quotas preferences describe image-3-1-flash-lite-60 \
+gcloud beta quotas preferences describe <entry name> \
   --project=the-ai-edge-final-project --format='yaml(quotaConfig)'
 ```
 
