@@ -48,7 +48,8 @@ const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
 export function durationFor(s: Shot) {
   const lines = [...s.dialogue.map((d) => d.line), s.narration].filter(Boolean);
   const speech = lines.reduce((a, l) => a + words(l) / 3.2, 0) + 0.3 * lines.length;
-  return Math.min(15, Math.max(4, Math.ceil(speech + 1 + 0.5)));
+  // Narration gets 1.5 s extra: round 2 left a 3.5 s pause before it and cut the last line.
+  return Math.min(15, Math.max(4, Math.ceil(speech + 1 + 0.5 + (s.narration ? 1.5 : 0))));
 }
 
 function looksFor(ref: string) {
@@ -63,21 +64,22 @@ export function buildPrompt(shots: Shot[], i: number, chars: Character[], imgs: 
   const off = [...new Set(s.dialogue.map((d) => d.speaker).filter((sp) => !on.includes(sp)))];
   const lines = s.dialogue.map((d) => on.includes(d.speaker)
     ? `${name(d.speaker)} (on screen, lips move) says: "${d.line}"`
-    : `${name(d.speaker)} (OFF SCREEN, voice only, not visible) says: "${d.line}" While he speaks, ${on.map(name).join(" and ")} keeps the mouth CLOSED and just listens.`).join("\n");
+    : `${name(d.speaker)} (OFF SCREEN, heard only, never shown) says: "${d.line}" While he speaks, ${on.map(name).join(" and ")} keeps the mouth CLOSED and just listens.`).join("\n");
   const prev = shots.find((x) => x.id === `S${String(Number(s.id.slice(1)) - 1).padStart(2, "0")}`);
   const next = shots.find((x) => x.id === `S${String(Number(s.id.slice(1)) + 1).padStart(2, "0")}`);
   return [
     `Anime-style animated shot ${s.id}, vertical 9:16, part of one continuous scene.`,
     imgs.map((m, k) => `Image ${k + 1}: ${m.role}.`).join(" "),
     "ONE continuous shot with no cuts, no scene changes and no new locations inside the clip.",
-    `On screen: ${on.map(name).join(", ") || "nobody"}.${off.length ? ` Off screen (never shown): ${off.map(name).join(", ")}.` : ""}`,
+    `On screen: ${on.map(name).join(", ") || "nobody"}.${off.length ? ` Off screen (heard only, never shown): ${off.map(name).join(", ")}.` : ""} Only the characters listed on screen appear. No other people, no faces in the window or background.`,
     `Character looks, never change them:\n${[...s.characters.map(looksFor), ...off.map((o) => LOOKS[o]).filter(Boolean)].map((l) => `- ${l}`).join("\n")}`,
     prev && `Previous shot (already happened): ${prev.visual}`,
     `This shot: ${s.visual}`,
     `Camera: ${s.camera}.`,
     lines && `Dialogue, in this order:\n${lines}`,
-    s.narration && `${NARRATOR}. Voice-over only, nobody's lips move for it: "${s.narration}"`,
+    s.narration && `${NARRATOR}: "${s.narration}"\n${on.map(name).join(" and ") || "Everyone"}'s lips stay sealed and still for the entire narration; the narration is an unspoken thought, heard as voice-over only. During the narration, if it fits the shot, she gazes out of the window or turns her face partly away.`,
     next && `Next shot (do not show it): ${next.visual}`,
+    (s.dialogue.length || s.narration) && "Speak all lines continuously in order with no silent pauses longer than 0.5 s; the final line must be fully spoken before the clip ends.",
     "Natural ambient sound. No on-screen text, no subtitles, no music.",
   ].filter(Boolean).join("\n");
 }
