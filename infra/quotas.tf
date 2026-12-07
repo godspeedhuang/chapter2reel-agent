@@ -13,8 +13,9 @@
 # default 2 requests/min per base model; 30 parallel calls got 3 images and 27 x 429.
 # That global quota is fixed by Google (isFixed): a raise to 60 returned 400
 # "is_fixed" on 2026-12-07, so it cannot be changed here. The regional
-# counterpart (GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel,
-# also 2/min) is raisable, but only gemini-2.5-flash-image is served regionally.
+# counterpart (GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel)
+# is also a fixed 2/min system limit for every model except gemini-experimental
+# (console, 2026-12-07), so moving to us-central1 does not help either.
 # What is set here: Veo video blocked at 0/min (the app never uses it).
 # ---------------------------------------------------------------------------
 resource "google_cloud_quotas_quota_preference" "vertex_caps" {

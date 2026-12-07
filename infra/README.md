@@ -366,7 +366,7 @@ billing data lags by hours). What the project allows, checked 2026-12-03
 | --- | --- | --- |
 | `gemini-3.5-flash-lite` (text, agent) | none (Dynamic Shared Quota) | nothing possible |
 | `gemini-3.1-flash-lite-image` (images) | 2 requests/min per base model (`GenContentImageGenRequestsPerMinutePerProjectPerBaseModelGlobal`), **fixed by Google** | nothing possible: a raise returns 400 `is_fixed` |
-| `gemini-2.5-flash-image` in `us-central1` (alternative) | 2 requests/min (`GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel`), raisable | not used; would need `MEDIA_LOCATION=us-central1` |
+| `gemini-2.5-flash-image` in `us-central1` | 2 requests/min (`GenerateContentImageGenRequestsPerMinutePerProjectPerBaseModel`), also a fixed system limit (console shows Adjustable: No) | nothing possible |
 | `gemini-2.5-flash-preview-tts` (voice) | 10 requests/min by default | left at 10 |
 | Veo 3.1, fast, lite (`us-central1`) | 50 requests/min by default | **0**: the app never uses video |
 
