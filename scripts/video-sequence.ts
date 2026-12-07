@@ -2,6 +2,8 @@
 // Continuity comes from references, not chaining: each request gets the storyboard image as the first frame plus the
 // character sheets of everyone on screen, and a prompt with fixed character looks, who is on and off screen, the
 // previous and next shot, and "one continuous shot". Clip length follows the lines (Omni 1.2 accepts 3-15 s).
+// Narration is NOT voiced by the video model (it moved lips for it): it comes from the app's TTS in one narrator voice,
+// mixed in after the dialogue. Dialogue timing for subtitles comes from a local whisper pass on each clip.
 // Each request is sent once (one retry only on 429, after 60 s); a pre-flight guard refuses if the plan exceeds CAP.
 // DRY=1 prints shots, durations, prompts and cost without calling anything.
 // SHOTS=S03,S04,S06 OVERRIDES=path/to/overrides.json CAP=5 pnpm tsx --env-file-if-exists=.env.local scripts/video-sequence.ts
@@ -9,6 +11,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { getProvider } from "../lib/providers";
 
 const run = promisify(execFile);
 const PROJECT = process.env.GOOGLE_CLOUD_PROJECT || "the-ai-edge-final-project";
@@ -34,22 +37,22 @@ type Img = { file: string; role: string };
 
 // Fixed looks taken from the character sheets, repeated in every prompt so the model cannot drift.
 const LOOKS: Record<string, string> = {
-  "ling-qi": "Ling Qi: young woman, long messy BLACK hair (never blue) with a hairpin, black rectangular GLASSES always on, blue eyes",
+  "ling-qi": "Ling Qi: young woman, long messy BLACK hair (never blue) with a hairpin, black rectangular GLASSES always on, blue eyes; clear young female voice",
   "ling-qi:ragged-outfit": "wearing a torn brown ragged shirt and trousers, worn leather satchel",
   "ling-qi:default": "wearing a gray layered disciple robe with a dark gray sash, worn leather satchel across the body",
   "dong-fu": "Dong Fu (the carriage driver): DARK NAVY-BLUE long robe, black fingerless gloves, wide straw hat hung with paper talisman strips that hide his face; deep male voice",
 };
-const NARRATOR = "Narrator: Ling Qi's inner voice, a calm young woman, the same voice in every shot";
 
 const token = async () => (await run("gcloud", ["auth", "application-default", "print-access-token"])).stdout.trim();
 const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
 
-// Speech at ~3.2 words/s (measured on round-1 clips), 0.3 s between lines, 1 s of lead-in action; Omni 1.2 takes 3-15 s.
-export function durationFor(s: Shot) {
-  const lines = [...s.dialogue.map((d) => d.line), s.narration].filter(Boolean);
-  const speech = lines.reduce((a, l) => a + words(l) / 3.2, 0) + 0.3 * lines.length;
-  // Narration gets 1.5 s extra: round 2 left a 3.5 s pause before it and cut the last line.
-  return Math.min(15, Math.max(4, Math.ceil(speech + 1 + 0.5 + (s.narration ? 1.5 : 0))));
+// Dialogue at ~3.2 words/s (measured on round-1 clips) + 0.3 s between lines, after 1 s of lead-in action.
+// The TTS narration starts 0.4 s after the dialogue and the clip ends 0.5 s after it. Omni 1.2 takes 3-15 s.
+export function timing(s: Shot, narrSec: number) {
+  const dialogue = s.dialogue.reduce((a, d) => a + words(d.line) / 3.2 + 0.3, 0);
+  const narrAt = 1 + dialogue + (s.dialogue.length ? 0.4 : 0);
+  const end = s.narration ? narrAt + narrSec : 1 + dialogue;
+  return { seconds: Math.min(15, Math.max(4, Math.ceil(end + 0.5))), narrAt };
 }
 
 function looksFor(ref: string) {
@@ -77,9 +80,11 @@ export function buildPrompt(shots: Shot[], i: number, chars: Character[], imgs: 
     `This shot: ${s.visual}`,
     `Camera: ${s.camera}.`,
     lines && `Dialogue, in this order:\n${lines}`,
-    s.narration && `${NARRATOR}: "${s.narration}"\n${on.map(name).join(" and ") || "Everyone"}'s lips stay sealed and still for the entire narration; the narration is an unspoken thought, heard as voice-over only. During the narration, if it fits the shot, she gazes out of the window or turns her face partly away.`,
+    s.narration && (lines
+      ? "After the dialogue, the rest of the clip is quiet: nobody speaks, all mouths stay closed, ambience only (a voice-over is added later)."
+      : "Nobody speaks in this shot: no voices at all, all mouths closed, only ambience and sound effects (a voice-over is added later)."),
     next && `Next shot (do not show it): ${next.visual}`,
-    (s.dialogue.length || s.narration) && "Speak all lines continuously in order with no silent pauses longer than 0.5 s; the final line must be fully spoken before the clip ends.",
+    lines && "Speak the lines continuously in order with no silent pauses longer than 0.5 s; every line must be fully spoken before the clip ends.",
     "Natural ambient sound. No on-screen text, no subtitles, no music.",
   ].filter(Boolean).join("\n");
 }
@@ -130,7 +135,19 @@ async function main() {
   const ov = process.env.OVERRIDES ? JSON.parse(readFileSync(process.env.OVERRIDES, "utf8")) as Record<string, Partial<Shot>> : {};
   const all = p.shots.map((s) => ({ ...s, ...ov[s.id] }));
   const shots = process.env.SHOTS ? all.filter((s) => process.env.SHOTS!.split(",").includes(s.id)) : all;
-  const secs = Object.fromEntries(shots.map((s) => [s.id, durationFor(s)]));
+  // TTS narration first (cents): its length sets the clip length. DRY estimates it at 2.6 words/s instead.
+  if (!DRY) mkdirSync(path.join(OUT, "narration"), { recursive: true });
+  const voice = (p as { narratorVoice?: string }).narratorVoice || "Charon";
+  const narr: Record<string, { file?: string; sec: number }> = {};
+  for (const s of shots.filter((s) => s.narration)) {
+    if (DRY) { narr[s.id] = { sec: words(s.narration) / 2.6 }; continue; }
+    const { wav, durationSec } = await getProvider().speech({ text: s.narration, voice });
+    const file = path.join(OUT, "narration", `${s.id}.wav`);
+    writeFileSync(file, wav);
+    narr[s.id] = { file, sec: durationSec };
+  }
+  const tm = Object.fromEntries(shots.map((s) => [s.id, timing(s, narr[s.id]?.sec ?? 0)]));
+  const secs = Object.fromEntries(shots.map((s) => [s.id, tm[s.id].seconds]));
   const planned = shots.reduce((a, s) => a + secs[s.id] * USD_PER_SEC, 0);
   const sheet = (ref: string) => {
     const [cid, sid = "default"] = ref.split(":");
@@ -149,7 +166,6 @@ async function main() {
   console.log(`${MODEL}; shots ${shots.map((s) => `${s.id}=${secs[s.id]}s`).join(", ")}; planned ~$${planned.toFixed(2)} (cap $${CAP})`);
   if (DRY) { for (const x of plan) console.log(`\n== ${x.s.id} (${secs[x.s.id]}s) images: ${x.imgs.map((m) => path.basename(m.file)).join(", ")}\n${x.prompt}`); return; }
   if (planned > CAP) throw new Error(`Planned $${planned.toFixed(2)} exceeds CAP=${CAP}; refusing`);
-  mkdirSync(OUT, { recursive: true });
 
   const rows: Record<string, unknown>[] = [];
   for (const { s, imgs, prompt } of plan) {
@@ -179,14 +195,64 @@ async function main() {
     writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ model: MODEL, rows }, null, 2));
   }
 
-  const ok = rows.filter((r) => r.ok).map((r) => r.file as string);
-  if (ok.length > 1) {
-    await run("ffmpeg", ["-y", ...ok.flatMap((f) => ["-i", f]), "-filter_complex",
-      `${ok.map((_, i) => `[${i}:v][${i}:a]`).join("")}concat=n=${ok.length}:v=1:a=1[v][a]`, "-map", "[v]", "-map", "[a]",
-      "-c:v", "libx264", "-crf", "18", "-c:a", "aac", path.join(OUT, "sequence.mp4")]);
-  }
   const spent = rows.reduce((a, r) => a + (r.ok ? (r.usdEst as number) : 0), 0);
-  console.log(`ok ${ok.length}/${shots.length}; estimated spend $${spent.toFixed(2)}; out: ${OUT}`);
+  const done = rows.filter((r) => r.ok) as { shot: string; file: string }[];
+  if (done.length) await compose(done, shots, narr, tm);
+  console.log(`ok ${done.length}/${shots.length}; estimated spend $${spent.toFixed(2)}; out: ${OUT}`);
+}
+
+const srtTime = (t: number) => new Date(Math.max(0, t) * 1000).toISOString().slice(11, 23).replace(".", ",");
+
+// Mix each clip's audio (dialogue + ambience) with its TTS narration at narrAt, concat, and burn subtitles:
+// dialogue from a local whisper pass on the clip (exact timing, free), narration split by sentence over its TTS length.
+async function compose(done: { shot: string; file: string }[], shots: Shot[], narr: Record<string, { file?: string; sec: number }>,
+  tm: Record<string, { narrAt: number }>) {
+  const mixed: string[] = [];
+  const srt: string[] = [];
+  const cue = (a: number, b: number, text: string) => srt.push(`${srt.length + 1}\n${srtTime(a)} --> ${srtTime(b)}\n${text}\n`);
+  let t0 = 0;
+  for (const { shot, file } of done) {
+    const s = shots.find((x) => x.id === shot)!;
+    const out = path.join(OUT, `${shot}-mix.mp4`);
+    const n = narr[shot];
+    if (n?.file) {
+      const ms = Math.round(tm[shot].narrAt * 1000);
+      // If the narration runs past the clip (15 s cap), hold the last frame until it ends.
+      const clipSec = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file])).stdout);
+      const hold = Math.max(0, tm[shot].narrAt + n.sec + 0.4 - clipSec).toFixed(2);
+      await run("ffmpeg", ["-y", "-i", file, "-i", n.file, "-filter_complex",
+        `[0:v]tpad=stop_mode=clone:stop_duration=${hold}[v];[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms},volume=1.6[n];[0:a]aresample=48000,aformat=channel_layouts=stereo,apad[c];[c][n]amix=inputs=2:duration=shortest:normalize=0[a]`,
+        "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", out]);
+    } else {
+      await run("ffmpeg", ["-y", "-i", file, "-af", "aresample=48000,aformat=channel_layouts=stereo", "-c:v", "copy", "-c:a", "aac", out]);
+    }
+    mixed.push(out);
+    const dur = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", out])).stdout);
+    if (s.dialogue.length) {
+      try {
+        await run("mlx_whisper", [file, "--model", "mlx-community/whisper-large-v3-turbo", "--language", "en", "--output-format", "json", "--output-dir", OUT], { maxBuffer: 1 << 24 });
+        const segs = (JSON.parse(readFileSync(path.join(OUT, `${shot}.json`), "utf8")) as { segments: { start: number; end: number; text: string; no_speech_prob: number }[] }).segments;
+        for (const g of segs.filter((g) => g.no_speech_prob < 0.6)) cue(t0 + g.start, t0 + g.end, g.text.trim());
+      } catch (e) { console.log(`whisper failed on ${shot}: ${String(e).slice(0, 200)}`); }
+    }
+    if (n) {
+      const parts = (s.narration.match(/[^.!?]+[.!?]*/g) ?? [s.narration]).map((x) => x.trim()).filter(Boolean);
+      const total = parts.reduce((a, x) => a + words(x), 0);
+      let at = t0 + tm[shot].narrAt;
+      for (const x of parts) { const len = (n.sec * words(x)) / total; cue(at, at + len, x); at += len; }
+    }
+    t0 += dur;
+  }
+  const seq = path.join(OUT, "sequence.mp4");
+  await run("ffmpeg", ["-y", ...mixed.flatMap((f) => ["-i", f]), "-filter_complex",
+    `${mixed.map((_, i) => `[${i}:v][${i}:a]`).join("")}concat=n=${mixed.length}:v=1:a=1[v][a]`, "-map", "[v]", "-map", "[a]",
+    "-c:v", "libx264", "-crf", "18", "-c:a", "aac", seq]);
+  // Run ffmpeg inside OUT with relative names: the subtitles filter path breaks on spaces and colons.
+  writeFileSync(path.join(OUT, "subtitles.srt"), srt.join("\n"));
+  const style = "FontName=Arial,FontSize=11,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=40,Alignment=2";
+  await run("ffmpeg", ["-y", "-i", "sequence.mp4", "-vf", `subtitles=subtitles.srt:force_style='${style}'`,
+    "-c:v", "libx264", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart", "episode.mp4"], { cwd: OUT });
+  console.log(`episode: ${path.join(OUT, "episode.mp4")} (${srt.length} subtitle cues)`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
