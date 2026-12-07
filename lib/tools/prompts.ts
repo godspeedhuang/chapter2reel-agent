@@ -32,8 +32,8 @@ const SHOT_FIELDS = `Each shot:
 - visual: what we see (composition, action, expression, lighting, background). Do NOT describe faces, hair or clothing; those come from the reference sheets. No text in the image.
 - shotSize: extreme-wide | wide | medium | close-up | extreme-close-up.
 - camera: movement and angle, e.g. "slow push in, low angle".
-- narration: voice-over in the novel's voice, or "".
-- dialogue: lines, mostly from the chapter. speaker must be a character id from the cast.
+- narration: voice-over, usually "" (see the voice-over budget).
+- dialogue: 1 to 3 lines that move the scene, each { speaker (a character id from the cast), line, source }. source is "" for a line the chapter already has; for a line you wrote from narration or inner thoughts, source is the exact chapter passage (5 to 25 words) it dramatizes.
 - characters: ids on screen, as "id" or "id:stateId" for a non-default state. Use only ids from the cast.
 - tags: any of reaction, ui-overlay, before-after, reverse-shot, silence, flashback, when they apply.
 - overlay: short on-screen text (a system window, a countdown, a technique name), or "".
@@ -50,25 +50,29 @@ export function storyboardPrompt(p: Project, preset: GenrePreset, direction: Dir
 WHO THIS CUT IS FOR (the most important instruction):
 ${directionText(direction)}
 
+YOUR CORE JOB: DRAMATIZE. A novel is told by a narrator; a drama is driven by characters talking to each other and acting. Most of this chapter is narration and the lead's thoughts. Turn it into scenes:
+- An inner thought becomes something the character says to someone present (or a visible action or reaction). If a second character is in the scene, use them: give the lead someone to push against.
+- Background and world facts come out inside an exchange with some friction (a question, a tease, a refusal), not as explanation.
+- Write new lines where the chapter has none, true to the characters and to what happens; cite the passage each one dramatizes in "source".
+- Example of the move: narration "She hated not having a choice." becomes the lead asking the driver "Did anyone ask whether I wanted this?" and the driver answering "Nobody here asks, girl." Two lines, a relationship, a conflict, and still the book.
+
 ${SHORT_DRAMA_GUIDE}
 
 Reference, not rules (use what helps this story, ignore what does not):
 ${presetBrief(preset)}
 
-Work in this order, filling the fields in this order:
+Fill the fields in this order:
 1. hookCandidates: scan the WHOLE chapter and list the 3 to 5 most gripping moments for this audience (a line, an image, a threat, a reveal), each with a short exact quote and why it would stop a thumb. They can come from anywhere, including the end.
 2. chosenHook: which candidate opens episode 1 and why. Prefer front-loading a later moment over opening on scenery or a quiet start.
-3. episodes: how this chapter splits into episodes of about 60 seconds (1 to 3), each with a title, its hook, its cliffhanger and which part of the chapter it covers. Decide by how much happens, not by the chapter boundary.
-4. beats (3 to 7) for episode 1: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity 0 to 10, sourceQuote (5 to 25 words copied exactly from the chapter, or "" if invented), invented, musicRole (hook | build | tension | payoff | cliffhanger), targetSec.
-5. adaptationLog: each choice the author should know about (op: find-hook | front-load | externalize | compress | amplify | cut-at-peak; what; why; source quote or "").
-6. shots: about ${targetShots} shots in beat order.
+3. beats (3 to 7) for episode 1: fn (hook | setup | escalation | payoff | cliffhanger), purpose, intensity 0 to 10, sourceQuote (5 to 25 words copied exactly from the chapter, or "" if invented), invented, musicRole (hook | build | tension | payoff | cliffhanger), targetSec.
+4. shots: about ${targetShots} shots in beat order.
 ${SHOT_FIELDS}
 
 Length and voice budget (an episode is about 60 seconds; this is a physical limit):
-- 140 to 170 spoken words in total (narration plus dialogue), about 18 to 22 per shot. Count them.
-- Voice-over in at most ${narrationShots(direction)} shots. Everywhere else, carry the story with dialogue, faces, action and overlay text. Turn thoughts into short spoken lines or visible reactions.
+- 140 to 170 spoken words in total, which means most shots carry an exchange of 2 or 3 lines. A storyboard with one short line per shot runs 25 seconds and fails.
+- Voice-over in at most ${narrationShots(direction)} shot(s). Everything else is dialogue, faces, action and overlay text.
 
-Firm limits: about 60 seconds; only characters from the cast; mark anything invented.
+Firm limits: about 60 seconds; only characters from the cast; mark invented beats.
 
 Cast (approved by the author):
 ${castList(p)}
@@ -78,14 +82,14 @@ Chapter "${p.chapter?.chapterTitle}" from "${p.chapter?.title}":
 ${p.chapter?.text}
 """
 
-Remember who this cut is for: ${DIRECTION_LABELS.audience[direction.audience]}.`;
+Remember: dramatize through the characters, and this cut is for ${DIRECTION_LABELS.audience[direction.audience]}.`;
 }
 
 /** The draft as compact text, for the editor agent and for the revision call. */
 export function storyboardDigest(beats: Beat[], shots: Shot[]) {
   const b = beats.map((x) => `${x.id} ${x.fn} (intensity ${x.intensity}${x.invented ? ", invented" : ""}): ${x.purpose}`).join("\n");
   const s = shots
-    .map((x) => `${x.id} [${x.beatId}] ${x.shotSize ?? ""} ${x.camera} | ${x.visual}${x.overlay ? ` | ON SCREEN: ${x.overlay}` : ""}${x.narration ? ` | VO: ${x.narration}` : ""}${x.dialogue.map((d) => ` | ${d.speaker}: ${d.line}`).join("")}`)
+    .map((x) => `${x.id} [${x.beatId}] ${x.shotSize ?? ""} ${x.camera} | ${x.visual}${x.overlay ? ` | ON SCREEN: ${x.overlay}` : ""}${x.narration ? ` | VO: ${x.narration}` : ""}${x.dialogue.map((d) => ` | ${d.speaker}: ${d.line}${d.source ? " (dramatized)" : ""}`).join("")}`)
     .join("\n");
   return `Beats:\n${b}\nShots:\n${s}`;
 }
@@ -99,6 +103,8 @@ The direction this draft was written for:
 ${directionText(direction)}
 
 Write the decision card, in plain language a busy person can scan:
+- episodes: how this chapter splits into episodes of about 60 seconds (1 to 3): title, hook, cliffhanger, which part of the chapter each covers. The draft is episode 1.
+- adaptationLog: each change from the chapter in the draft that the author should know about (op: find-hook | front-load | externalize | compress | amplify | cut-at-peak; what; why; source quote or "").
 - logline: one sentence, what this episode is.
 - opening: what the viewer sees and hears in the first 3 seconds, and why it holds them (or not).
 - payoff: the moment the episode builds to.

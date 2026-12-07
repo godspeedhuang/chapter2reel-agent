@@ -51,12 +51,12 @@ export function directionText(d: Direction) {
 
 /** How much of the spoken text may be narration for this audience (reported, not enforced). */
 export function narrationTarget(d: Direction) {
-  return d.audience === "fans" ? 0.5 : d.audience === "emotion" ? 0.4 : 0.3;
+  return d.audience === "fans" ? 0.35 : d.audience === "emotion" ? 0.2 : 0.15;
 }
 
 /** How many shots may carry voice-over for this audience, given as a budget in the prompt. */
 export function narrationShots(d: Direction) {
-  return d.audience === "fans" ? 4 : d.audience === "emotion" ? 3 : 2;
+  return d.audience === "fans" ? 3 : d.audience === "emotion" ? 2 : 1;
 }
 
 /** Craft knowledge of a senior editor at a vertical short-drama platform. */
@@ -65,5 +65,5 @@ export const SHORT_DRAMA_GUIDE = `How vertical short dramas work (what the platf
 - The source: a web novel licensed from its author. Novels build slowly through prose and inner thoughts; an episode of about 60 seconds holds one core event, one to three scenes, and ends on a hook. One chapter is not automatically one episode: a dense chapter may hold two or three, a slow one may be worth less than one.
 - Attention: open in the middle of motion or conflict, not on scenery or world-building. By about 10 seconds the viewer should know what the lead wants and what stands in the way. Keep something new arriving (a turn, a reveal, a raised stake) so there is never a reason to swipe. Land the payoff before the end, then cut on the highest point; the next episode picks up from there.
 - The screen: a phone held upright, often with the sound off. Faces and close-ups read better than wide scenery; the picture and the subtitles must carry the story on their own. Novel-only material such as system windows, stats or technique names goes on screen as short overlay text, not read out.
-- Translating the novel: inner monologue becomes a face, an action or one short line; side plots go; one or two lines of narration in the author's voice keep the book's flavor. The moment the episode is built on should be findable in the chapter.
+- Translating the novel: a novel is told by a narrator; a drama is driven by characters talking and acting. Narration and inner thoughts become dialogue with someone in the scene, or action and reaction; side plots go; voice-over is the exception, kept for a line that only the author's voice can deliver. The moment the episode is built on should be findable in the chapter.
 - Taste: what makes this particular story worth watching (its own appeal, characters and voice) matters more than any formula. Formula with nothing of the book in it is what viewers call "AI slop" and swipe past.`;

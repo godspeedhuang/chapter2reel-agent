@@ -107,6 +107,8 @@ export interface DecisionCard {
 export interface DialogueLine {
   speaker: string; // character id
   line: string;
+  /** For a line written from narration or inner thoughts: the chapter passage it dramatizes (exact quote). */
+  source?: string;
 }
 
 export interface Shot {

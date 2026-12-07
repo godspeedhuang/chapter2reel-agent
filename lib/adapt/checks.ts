@@ -26,7 +26,8 @@ export function inSource(quote: string, sourceNorm: string) {
 /** Seconds of speech in a shot, plus a small pad; at least the image hold time. */
 export function shotSeconds(s: Pick<Shot, "narration" | "dialogue">) {
   const w = words(s.narration) + s.dialogue.reduce((n, d) => n + words(d.line), 0);
-  return Math.max(2.5, w / WORDS_PER_SEC + PAD_SEC);
+  // A shot without words still holds long enough to read the picture.
+  return Math.max(3, w / WORDS_PER_SEC + PAD_SEC);
 }
 
 export function runChecks(beats: Beat[], shots: Shot[], preset: GenrePreset, chapterText: string, narrationMax = 0.4) {
@@ -60,9 +61,9 @@ export function runChecks(beats: Beat[], shots: Shot[], preset: GenrePreset, cha
     unsourced.length ? `Quotes not found in the chapter for ${unsourced.join(", ")} (quote verbatim or mark invented).` : `All ${beats.length} beats cite the chapter or are marked invented (${beats.filter((b) => b.invented).length} invented).`);
 
   const lines = shots.flatMap((s) => s.dialogue);
-  const faithful = lines.filter((d) => inSource(d.line, src)).length;
+  const faithful = lines.filter((d) => inSource(d.line, src) || (!!d.source && inSource(d.source, src))).length;
   const rate = lines.length ? faithful / lines.length : 1;
-  add("dialogue_from_source", rate >= 0.6, false, `${faithful} of ${lines.length} dialogue lines match the chapter (${Math.round(rate * 100)}%).`);
+  add("dialogue_from_source", rate >= 0.8, false, `${faithful} of ${lines.length} dialogue lines are grounded in the chapter, verbatim or dramatized from a cited passage (${Math.round(rate * 100)}%).`);
 
   const narr = shots.reduce((n, s) => n + words(s.narration), 0);
   const spoken = narr + lines.reduce((n, d) => n + words(d.line), 0);

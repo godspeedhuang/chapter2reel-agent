@@ -214,10 +214,6 @@ const SHOT_SIZES = ["extreme-wide", "wide", "medium", "close-up", "extreme-close
 const StoryboardOut = z.object({
   hookCandidates: z.array(z.object({ moment: z.string(), quote: z.string(), why: z.string() })).min(1).max(6),
   chosenHook: z.string(),
-  episodes: z
-    .array(z.object({ n: z.number(), title: z.string(), hook: z.string(), cliffhanger: z.string(), covers: z.string() }))
-    .min(1)
-    .max(4),
   beats: z
     .array(
       z.object({
@@ -232,9 +228,6 @@ const StoryboardOut = z.object({
     )
     .min(2)
     .max(8),
-  adaptationLog: z
-    .array(z.object({ op: z.enum(["find-hook", "front-load", "externalize", "compress", "amplify", "cut-at-peak"]), what: z.string(), why: z.string(), source: z.string() }))
-    .max(12),
   shots: z
     .array(
       z.object({
@@ -245,7 +238,7 @@ const StoryboardOut = z.object({
         shotSize: z.enum(SHOT_SIZES),
         camera: z.string(),
         narration: z.string(),
-        dialogue: z.array(z.object({ speaker: z.string(), line: z.string() })),
+        dialogue: z.array(z.object({ speaker: z.string(), line: z.string(), source: z.string() })),
         characters: z.array(z.string()),
         tags: z.array(z.enum(["reaction", "ui-overlay", "before-after", "reverse-shot", "silence", "flashback"])),
         overlay: z.string(),
@@ -258,6 +251,13 @@ const StoryboardOut = z.object({
 });
 
 const CardOut = z.object({
+  episodes: z
+    .array(z.object({ n: z.number(), title: z.string(), hook: z.string(), cliffhanger: z.string(), covers: z.string() }))
+    .min(1)
+    .max(4),
+  adaptationLog: z
+    .array(z.object({ op: z.enum(["find-hook", "front-load", "externalize", "compress", "amplify", "cut-at-peak"]), what: z.string(), why: z.string(), source: z.string() }))
+    .max(10),
   logline: z.string(),
   opening: z.string(),
   payoff: z.string(),
@@ -291,9 +291,7 @@ function mockStoryboard(p: Project, preset: GenrePreset, n: number) {
   return {
     hookCandidates: [{ moment: "(mock) strongest moment", quote: quote(9), why: "(mock) a threat in the first second" }],
     chosenHook: "(mock) front-load the strongest moment",
-    episodes: [{ n: 1, title: "(mock) Episode 1", hook: "(mock) hook", cliffhanger: "(mock) cliffhanger", covers: "first half" }],
     beats,
-    adaptationLog: [{ op: "front-load" as const, what: "(mock) moved the strongest moment to the start", why: "hook in 3 seconds", source: "" }],
     shots: Array.from({ length: n }, (_, i) => {
       const bi = Math.min(beats.length - 1, Math.floor((i * beats.length) / n));
       const line = sentences[i * step] ?? "";
@@ -306,7 +304,7 @@ function mockStoryboard(p: Project, preset: GenrePreset, n: number) {
         shotSize: SHOT_SIZES[(i * 2 + 1) % SHOT_SIZES.length],
         camera: i % 2 ? "slow push in" : "slow pan right",
         narration: i % 3 === 0 ? line.split(/\s+/).slice(0, 8).join(" ") : "",
-        dialogue: lead ? [{ speaker: lead, line: line.split(/\s+/).slice(0, 18).join(" ") }] : [],
+        dialogue: lead ? [{ speaker: lead, line: line.split(/\s+/).slice(0, 18).join(" "), source: "" }] : [],
         characters: lead ? [lead] : [],
         tags: (payoff ? ["reaction", "ui-overlay", "before-after", "silence", "reverse-shot"] : []) as ShotTag[],
         overlay: payoff ? "[Breakthrough: 1 / 9]" : "",
@@ -380,7 +378,7 @@ async function draftStoryboard(p0: Project, preset: GenrePreset, direction: Dire
       id: `S${String(i + 1).padStart(2, "0")}`,
       beatId: beatIds.has(s.beatId) ? s.beatId : undefined,
       characters: s.characters.filter(valid),
-      dialogue: s.dialogue.filter((d) => known.has(d.speaker)),
+      dialogue: s.dialogue.filter((d) => known.has(d.speaker)).map((d) => ({ speaker: d.speaker, line: d.line, ...(d.source.trim() && { source: d.source.trim() }) })),
       overlay: s.overlay.trim() || undefined,
       sceneBreak: i === 0 ? true : s.sceneBreak,
       durationSec: 0,
@@ -407,7 +405,7 @@ export async function writeStoryboard(input: { targetShots?: number; note?: stri
   let resized = false;
   if (draft.estSec < 45 || draft.estSec > 75) {
     const words = Math.round(draft.estSec * WORDS_PER_SEC);
-    const fix = `Your draft runs about ${Math.round(draft.estSec)} s (${words} spoken words). Resize it to 55 to 65 s (140 to 170 spoken words) by ${draft.estSec < 45 ? "adding dialogue lines and reactions from the chapter" : "trimming lines and merging shots"}. Keep the same hook, beats, direction and ending.`;
+    const fix = `Your draft runs about ${Math.round(draft.estSec)} s (${words} spoken words). Resize it to 55 to 65 s (140 to 170 spoken words) by ${draft.estSec < 45 ? "turning more of the chapter's narration into exchanges between the characters (2 or 3 lines per shot)" : "trimming lines and merging shots"}. Keep the same hook, beats, direction and ending.`;
     const second = await draftStoryboard(p0, preset, direction, n, [...base, fix], storyboardDigest(draft.beats, draft.shots));
     if (Math.abs(second.estSec - 60) < Math.abs(draft.estSec - 60)) draft = second;
     resized = true;
@@ -418,6 +416,8 @@ export async function writeStoryboard(input: { targetShots?: number; note?: stri
     prompt: decisionCardPrompt(p0, direction, storyboardDigest(draft.beats, draft.shots), measuredFacts(draft.checks)),
     schema: CardOut,
     mock: () => ({
+      episodes: [{ n: 1, title: "(mock) Episode 1", hook: "(mock) hook", cliffhanger: "(mock) cliffhanger", covers: "first half" }],
+      adaptationLog: [{ op: "front-load" as const, what: "(mock) moved the strongest moment to the start", why: "hook in 3 seconds", source: "" }],
       logline: "(mock) A girl nobody believes in walks into the sect.",
       opening: "(mock) the humiliation line",
       payoff: "(mock) the stone blazes",
@@ -433,9 +433,9 @@ export async function writeStoryboard(input: { targetShots?: number; note?: stri
     p.presetId = preset.id;
     p.direction = direction;
     p.adaptation = {
-      episodes: draft.out.episodes,
+      episodes: card.episodes,
       beats: draft.beats,
-      log: draft.out.adaptationLog.map((l) => ({ ...l, source: l.source || undefined })),
+      log: card.adaptationLog.map((l) => ({ ...l, source: l.source || undefined })),
       checks: draft.checks,
       card,
       hookCandidates: draft.out.hookCandidates,
@@ -448,7 +448,7 @@ export async function writeStoryboard(input: { targetShots?: number; note?: stri
     p.gates.cost = { approved: false };
     p.cost = undefined;
     p.video = undefined;
-    log(p, `Storyboard written (${DIRECTION_LABELS.audience[direction.audience]}, reference: ${preset.name}): ${draft.out.episodes.length} episode(s) planned, ${p.shots.length} shots for episode 1, about ${Math.round(draft.estSec)} s; ${resized ? "resized once for length; " : ""}decision card ready (${card.alternatives.length} other cut(s) offered).`);
+    log(p, `Storyboard written (${DIRECTION_LABELS.audience[direction.audience]}, reference: ${preset.name}): ${card.episodes.length} episode(s) planned, ${p.shots.length} shots for episode 1, about ${Math.round(draft.estSec)} s; ${resized ? "resized once for length; " : ""}decision card ready (${card.alternatives.length} other cut(s) offered).`);
   });
   return {
     direction,
