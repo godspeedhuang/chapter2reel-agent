@@ -14,6 +14,8 @@ export interface JsonRequest<T> {
   /** Used by the mock provider instead of calling a model. */
   mock: () => T;
   images?: MediaFile[];
+  /** Text model for this call; defaults to TEXT_MODEL. */
+  model?: string;
 }
 
 export interface MediaProvider {

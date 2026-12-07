@@ -98,6 +98,10 @@ Details, setup and access: [infra/README.md](infra/README.md) ([Architecture](in
 | `lib/agent/index.ts` | CopilotKit `BuiltInAgent`, tool wrappers, system prompt |
 | `lib/providers/` | `gemini.ts` (Vertex), `mock.ts` |
 | `lib/media/compose.ts` | ffmpeg: Ken Burns, audio, subtitles |
+| `lib/adapt/brief.ts`, `lib/adapt/checks.ts` | Storyboard: short-drama guidance, direction dials, measurements (see `docs/storyboard.md`) |
+| `lib/presets/` | Genre references for the storyboard writer and the music pack |
+| `lib/media/bgm.ts`, `lib/media/music-sources.ts`, `bgm/` | Background music: beat-driven planning and mixing; sources (local library, Jamendo) |
+| `scripts/compare-storyboard.ts`, `scripts/two-cuts.ts` | Storyboard evaluation (text calls only); results in `docs/eval/` |
 | `components/` | Workspace UI, approval card |
 
 ## Responsible AI notes

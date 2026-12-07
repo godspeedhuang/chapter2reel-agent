@@ -1,0 +1,45 @@
+{
+  "note": "Each track: id, file (relative to this folder), preset (system | cultivation | apocalypse | mystery | romance | any), role (hook | build | tension | payoff | cliffhanger), bpm, source, license. Tracks whose file is missing are skipped. See README.md.",
+  "tracks": [
+    {
+      "id": "cultivation-hook-lyria",
+      "file": "cultivation/hook-lyria.mp3",
+      "preset": "cultivation",
+      "role": "hook",
+      "source": "Lyria (lyria-002, Vertex AI), 2026-12-06, prompt: Chinese epic orchestral, guzheng, taiko drums, choir, instant impact, no intro, 10 seconds",
+      "license": "Generated with Google Lyria on Vertex AI (see Google Cloud terms)"
+    },
+    {
+      "id": "cultivation-build-lyria",
+      "file": "cultivation/build-lyria.mp3",
+      "preset": "cultivation",
+      "role": "build",
+      "source": "Lyria (lyria-002, Vertex AI), 2026-12-06, prompt: Chinese epic orchestral, guzheng, taiko drums, choir, low and restrained, steady pulse, loopable",
+      "license": "Generated with Google Lyria on Vertex AI (see Google Cloud terms)"
+    },
+    {
+      "id": "cultivation-tension-lyria",
+      "file": "cultivation/tension-lyria.mp3",
+      "preset": "cultivation",
+      "role": "tension",
+      "source": "Lyria (lyria-002, Vertex AI), 2026-12-06, prompt: Chinese epic orchestral, guzheng, taiko drums, choir, rising tension, tight rhythm, loopable",
+      "license": "Generated with Google Lyria on Vertex AI (see Google Cloud terms)"
+    },
+    {
+      "id": "cultivation-payoff-lyria",
+      "file": "cultivation/payoff-lyria.mp3",
+      "preset": "cultivation",
+      "role": "payoff",
+      "source": "Lyria (lyria-002, Vertex AI), 2026-12-06, prompt: Chinese epic orchestral, guzheng, taiko drums, choir, triumphant full release, loud",
+      "license": "Generated with Google Lyria on Vertex AI (see Google Cloud terms)"
+    },
+    {
+      "id": "cultivation-cliffhanger-lyria",
+      "file": "cultivation/cliffhanger-lyria.mp3",
+      "preset": "cultivation",
+      "role": "cliffhanger",
+      "source": "Lyria (lyria-002, Vertex AI), 2026-12-06, prompt: Chinese epic orchestral, guzheng, taiko drums, choir, single dramatic hit then ring out, 3 seconds",
+      "license": "Generated with Google Lyria on Vertex AI (see Google Cloud terms)"
+    }
+  ]
+}
